@@ -16,6 +16,11 @@ namespace platf {
   void print_status(const std::string_view &prefix, HRESULT status);
   HDESK syncThreadDesktop();
 
+  /**
+   * @brief Build a command that delegates URL activation to the Windows shell.
+   */
+  std::wstring make_url_launch_command(const std::wstring &command_processor, const std::wstring &url);
+
   int64_t qpc_counter();
 
   std::chrono::nanoseconds qpc_time_difference(int64_t performance_counter1, int64_t performance_counter2);
