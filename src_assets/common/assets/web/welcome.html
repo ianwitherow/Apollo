@@ -1,136 +1,101 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
   <%- header %>
+  <style>
+    .auth-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+    .auth-card { width: min(480px, 100%); }
+    .auth-brand { display: flex; align-items: center; gap: 12px; }
+    .or { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 13px; }
+    .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <main role="main" style="max-width: 1200px; margin: 1em auto">
-    <div class="d-flex gap-4">
-      <div class="card p-2">
-        <header>
-          <h1 class="mb-0">
-            <img src="./images/logo-apollo-45.png" height="45" alt="">
-            {{ $t('welcome.greeting') }}
-          </h1>
-        </header>
-        <p class="my-2 align-self-start">{{ $t('welcome.create_creds') }}</p>
-        <div class="alert alert-warning">
-          {{ $t('welcome.create_creds_alert') }}
+<body>
+  <div id="app" v-cloak>
+    <main class="auth-page">
+      <div class="a-card auth-card">
+        <div class="auth-brand">
+          <svg width="32" height="32" viewBox="0 0 28 28" aria-hidden="true">
+            <circle cx="14" cy="14" r="12" fill="none" stroke="#5EEAD4" stroke-width="2" />
+            <path d="M9 18 L14 8 L19 18" fill="none" stroke="#5EEAD4" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+          <h1 class="a-h1" style="font-size: 26px">Welcome to Apollo</h1>
         </div>
-        <form @submit.prevent="save">
-          <div class="mb-2">
-            <label for="usernameInput" class="form-label">{{ $t('_common.username') }}</label>
-            <input type="text" class="form-control" id="usernameInput" autocomplete="username"
-              v-model="passwordData.newUsername" />
+        <p class="a-muted" style="margin: 0">First, decide who has to sign in to this page. You can change it later in Settings.</p>
+
+        <button type="button" class="a-btn primary" @click="skipPassword" :disabled="loading">No password at home</button>
+        <p class="a-faint" style="margin: -6px 0 0">This PC and other devices on your network get straight in. Anything from the internet would still need a password, so set one later if you ever open Apollo up.</p>
+
+        <div class="or">or</div>
+
+        <form @submit.prevent="save" style="display: flex; flex-direction: column; gap: 12px">
+          <div class="a-field">
+            <label for="user">Username</label>
+            <input id="user" class="a-input" v-model="pw.newUsername" autocomplete="username" required>
           </div>
-          <div class="mb-2">
-            <label for="passwordInput" class="form-label">{{ $t('_common.password') }}</label>
-            <input type="password" class="form-control" id="passwordInput" autocomplete="new-password"
-              v-model="passwordData.newPassword" required />
+          <div class="a-field">
+            <label for="pass">Password</label>
+            <input id="pass" class="a-input" type="password" v-model="pw.newPassword" autocomplete="new-password" required>
           </div>
-          <div class="mb-2">
-            <label for="confirmPasswordInput" class="form-label">{{ $t('welcome.confirm_password') }}</label>
-            <input type="password" class="form-control" id="confirmPasswordInput" autocomplete="new-password"
-              v-model="passwordData.confirmNewPassword" required />
+          <div class="a-field">
+            <label for="pass2">Password again</label>
+            <input id="pass2" class="a-input" type="password" v-model="pw.confirmNewPassword" autocomplete="new-password" required>
+            <span class="a-help" v-if="pw.confirmNewPassword && pw.confirmNewPassword !== pw.newPassword" style="color: var(--danger)">The two passwords don't match.</span>
           </div>
-          <button type="submit" class="btn btn-primary w-100 mb-2" v-bind:disabled="loading">
-            {{ $t('welcome.login') }}
-          </button>
-          <div class="text-center text-body-secondary my-2">{{ $t('welcome.or') }}</div>
-          <button type="button" class="btn btn-outline-secondary w-100 mb-1" v-bind:disabled="loading" @click="skipPassword">
-            {{ $t('welcome.no_password') }}
-          </button>
-          <div class="form-text mb-2">{{ $t('welcome.no_password_desc') }}</div>
-          <div class="alert alert-danger" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
-          <div class="alert alert-success" v-if="success">
-            <b>{{ $t('_common.success') }}</b> {{ $t('welcome.welcome_success') }}
-          </div>
+          <button class="a-btn" :disabled="loading || pw.newPassword !== pw.confirmNewPassword">Always ask for this password</button>
         </form>
+        <div class="a-alert bad" v-if="error" role="alert">{{ error }}</div>
       </div>
-      <div>
-        <Resource-Card></Resource-Card>
-      </div>
-    </div>
-  </main>
+    </main>
+  </div>
 </body>
 
 <script type="module">
-  import { createApp } from "vue"
-  import ResourceCard from './ResourceCard.vue'
+  import { createApp } from 'vue'
   import { initApp } from './init'
+  import './shell/fork.css'
 
-  let app = createApp({
-    components: {
-      ResourceCard
-    },
+  async function post(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok || data.status === false) throw new Error(data.error || `Apollo answered ${r.status}`)
+    return data
+  }
+
+  const app = createApp({
     data() {
       return {
-        error: null,
-        success: false,
         loading: false,
-        passwordData: {
-          newUsername: "apollo",
-          newPassword: "",
-          confirmNewPassword: "",
-        },
-      };
+        error: '',
+        pw: { newUsername: 'apollo', newPassword: '', confirmNewPassword: '' },
+      }
     },
     methods: {
-      skipPassword() {
-        this.error = null;
-        this.loading = true;
-        fetch("./api/auth-mode", {
-          headers: { 'Content-Type': 'application/json' },
-          method: 'POST',
-          body: JSON.stringify({ mode: "lan" }),
-        }).then(async (r) => {
-          this.loading = false;
-          if (r.status === 200) {
-            document.location.href = "./";
-          } else {
-            const rj = await r.json().catch(() => ({}));
-            this.error = rj.error || "Couldn't turn off the password";
-          }
-        }).catch(() => {
-          this.loading = false;
-          this.error = "Couldn't reach Apollo";
-        });
+      async skipPassword() {
+        this.loading = true
+        this.error = ''
+        try {
+          await post('./api/auth-mode', { mode: 'lan' })
+          location.href = './'
+        } catch (e) {
+          this.error = e.message === 'Failed to fetch' ? "Can't reach Apollo." : e.message
+        } finally { this.loading = false }
       },
-      save() {
-        if (this.passwordData.newPassword !== this.passwordData.confirmNewPassword) {
-          this.error = "Password mismatch";
-          return;
-        };
-        this.error = null;
-        this.loading = true;
-        fetch("./api/password", {
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          method: 'POST',
-          body: JSON.stringify(this.passwordData),
-        }).then((r) => {
-          this.loading = false;
-          if (r.status === 200) {
-            r.json().then((rj) => {
-              this.success = rj.status;
-              if (this.success === true) {
-                setTimeout(() => {
-                  document.location.reload();
-                }, 5000);
-              } else {
-                this.error = rj.error;
-              }
-            });
-          } else {
-            this.error = "Internal Server Error";
-          }
-        });
+      async save() {
+        this.loading = true
+        this.error = ''
+        try {
+          await post('./api/password', this.pw)
+          location.href = './'
+        } catch (e) {
+          this.error = e.message === 'Failed to fetch' ? "Can't reach Apollo." : e.message
+        } finally { this.loading = false }
       },
     },
-  });
+  })
 
-  initApp(app);
+  initApp(app)
 </script>
+</html>

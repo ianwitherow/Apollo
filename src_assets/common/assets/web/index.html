@@ -1,162 +1,282 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
   <%- header %>
+  <style>
+    .live-row { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+    .live-cover { width: 120px; aspect-ratio: 3 / 4; border-radius: 10px; object-fit: cover; background: var(--accent-tint); flex: none; }
+    .live-body { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+    .live-title { margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 600; line-height: 1.25; }
+    .live-facts { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: 14px; align-items: center; }
+    .health { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+    .health li { display: flex; gap: 10px; align-items: flex-start; }
+    .health svg { flex: none; margin-top: 3px; }
+    .event-time { color: var(--faint); width: 110px; flex: none; }
+    .event-refused { color: var(--warn); }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <Navbar></Navbar>
-  <div id="content" class="container">
-    <h1 class="my-4">{{ $t('index.welcome') }}</h1>
-    <p>{{ $t('index.description') }}</p>
-    <div class="alert alert-danger" v-if="fancyLogs.find(x => x.level === 'Fatal')">
-      <div style="line-height: 32px;">
-        <i class="fas fa-circle-exclamation" style="font-size: 32px;margin-right: 0.25em;"></i>
-        <p v-html="$t('index.startup_errors')"></p>
-        <br>
-      </div>
-      <ul>
-        <li v-for="v in fancyLogs.filter(x => x.level === 'Fatal')">{{v.value}}</li>
-      </ul>
-      <a class="btn btn-danger" href="./troubleshooting#logs">View Logs</a>
-    </div>
-    <!-- Version -->
-    <div class="card p-2 my-4">
-      <div class="card-body" v-if="version">
-        <h2>Version {{version.version}}</h2>
-        <br>
-        <div v-if="loading">
-          {{ $t('index.loading_latest') }}
+<body>
+  <div id="app" v-cloak>
+    <app-shell page="overview">
+      <header class="a-page-head" style="align-items: center">
+        <h1 class="a-h1">Overview</h1>
+        <div class="a-row">
+          <a class="a-btn primary" href="./pin">Pair a device</a>
+          <button type="button" class="a-btn" @click="restart" :disabled="busy">Restart Apollo</button>
         </div>
-        <div class="alert alert-success" v-if="buildVersionIsDirty">
-          {{ $t('index.version_dirty') }} 🌇
-        </div>
-        <div class="alert alert-info" v-if="installedVersionNotStable">
-          {{ $t('index.installed_version_not_stable') }}
-        </div>
-        <div v-else-if="(!preReleaseBuildAvailable || !notifyPreReleases) && !stableBuildAvailable && !buildVersionIsDirty">
-          <div class="alert alert-success">
-            {{ $t('index.version_latest') }}
-          </div>
-        </div>
-        <div v-if="notifyPreReleases && preReleaseBuildAvailable">
-          <div class="alert alert-warning">
-            <div class="d-flex justify-content-between">
-              <div class="my-2">
-                <p>{{ $t('index.new_pre_release') }}</p>
-              </div>
-              <a class="btn btn-success m-1" :href="preReleaseVersion.release.html_url" target="_blank">{{ $t('index.download') }}</a>
-            </div>
-            <pre><b>{{preReleaseVersion.release.name}}</b></pre>
-            <pre>{{preReleaseVersion.release.body}}</pre>
-          </div>
-        </div>
-        <div v-if="stableBuildAvailable">
-          <div class="alert alert-warning">
-            <div class="d-flex justify-content-between">
-              <div class="my-2">
-                <p>{{ $t('index.new_stable') }}</p>
-              </div>
-              <a class="btn btn-success m-1" :href="githubVersion.release.html_url" target="_blank">{{ $t('index.download') }}</a>
-            </div>
-            <h3>{{githubVersion.release.name}}</h3>
-            <pre>{{githubVersion.release.body}}</pre>
-          </div>
+      </header>
+
+      <div class="a-alert bad" v-if="fatal.length" role="alert">
+        <div>
+          <strong>Apollo hit errors while starting.</strong>
+          <ul style="margin: 6px 0 8px; padding-left: 18px">
+            <li v-for="(f, i) in fatal" :key="i">{{ f }}</li>
+          </ul>
+          <a href="./troubleshooting">Open the log</a>
         </div>
       </div>
-    </div>
-    <!-- Resources -->
-    <div class="my-4">
-      <Client-Card></Client-Card>
-      <Resource-Card></Resource-Card>
-    </div>
+
+      <div class="a-alert" v-if="status.error && !s">
+        <div class="a-spinner"></div><span>{{ status.error }}</span>
+      </div>
+
+      <!-- What's running -->
+      <section v-if="s && s.app" class="a-card live" aria-labelledby="live-h">
+        <div class="live-row">
+          <img class="live-cover" :src="coverUrl(s.app.uuid)" alt="">
+          <div class="live-body">
+            <div class="a-pill" :style="{ color: watching.length ? 'var(--accent-soft)' : 'var(--faint)' }">
+              <span class="a-dot" :class="{ pulse: watching.length }" :style="watching.length ? '' : 'background: var(--faint)'"></span>
+              {{ watching.length ? 'Streaming now' : 'Running, nobody watching' }}
+            </div>
+            <h2 id="live-h" class="live-title">
+              {{ s.app.name }}<template v-if="watching.length"> → {{ watching.map(w => w.name || 'Unnamed device').join(', ') }}</template>
+            </h2>
+            <div class="live-facts" v-for="w in watching" :key="w.uuid">
+              <span v-if="watching.length > 1" style="color: var(--text)">{{ w.name }}</span>
+              <span>{{ w.width }} × {{ w.height }} · {{ Math.round(w.fps) }} fps</span>
+              <span>{{ w.codec }}{{ w.ten_bit ? ' 10-bit' : '' }}</span>
+              <span v-if="w.state !== 'running'">{{ w.state }}</span>
+            </div>
+            <div class="live-facts" v-if="s.app.virtual_display">
+              <span>Virtual display</span>
+            </div>
+            <div class="a-faint">Started {{ formatTime(s.app.since) }}</div>
+          </div>
+          <div class="a-row">
+            <button v-for="w in watching" :key="w.uuid" type="button" class="a-btn" @click="disconnect(w)" :disabled="busy">Disconnect {{ w.name || 'device' }}</button>
+            <button type="button" class="a-btn danger" @click="quitApp" :disabled="busy">Quit {{ s.app.name }}</button>
+          </div>
+        </div>
+      </section>
+      <section v-else-if="s" class="a-card" aria-labelledby="idle-h">
+        <h2 id="idle-h" class="a-h2">Nothing is streaming</h2>
+        <p class="a-muted" style="margin: 0">Start something from Moonlight on a paired device. <a href="./apps">Your apps</a></p>
+        <div class="live-facts" v-for="w in watching" :key="w.uuid">
+          <span>{{ w.name }} is connected ({{ w.state }})</span>
+          <button type="button" class="a-btn small" @click="disconnect(w)">Disconnect</button>
+        </div>
+      </section>
+
+      <div class="a-grid">
+        <!-- Pair -->
+        <section class="a-card" aria-labelledby="pair-h">
+          <h2 id="pair-h" class="a-h2">Pair a device</h2>
+          <p class="a-muted" style="margin: 0">Add this PC in Moonlight, then type the 4 digits it shows.</p>
+          <form class="a-row" style="align-items: flex-end" @submit.prevent="pair">
+            <div class="a-field">
+              <label for="pin">PIN</label>
+              <input id="pin" class="a-input pin" v-model="pin" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off" required pattern="\d{4}">
+            </div>
+            <div class="a-field" style="flex: 1 1 160px">
+              <label for="pname">Name</label>
+              <input id="pname" class="a-input" v-model="pinName" placeholder="Living room TV">
+            </div>
+            <button class="a-btn primary" :disabled="pairing">Pair</button>
+          </form>
+          <div class="a-faint" v-if="s">
+            New devices can: <strong style="color: var(--text); font-weight: 600">{{ presetLabel(s.new_client_perm) }}</strong>
+            ({{ presetSummary(s.new_client_perm) }}) · <a href="./config#network">change</a>
+          </div>
+        </section>
+
+        <!-- Health -->
+        <section class="a-card" aria-labelledby="health-h" style="gap: 12px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+            <h2 id="health-h" class="a-h2">Health</h2>
+            <span class="a-faint" v-if="status.at">checked {{ ago }}</span>
+          </div>
+          <ul class="health">
+            <li v-for="(c, i) in checks" :key="i">
+              <svg v-if="c.level === 'ok'" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="OK"><path d="M4 9.5 L7.5 13 L14 5.5" fill="none" stroke="#5EEAD4" stroke-width="2" stroke-linecap="round" /></svg>
+              <svg v-else-if="c.level === 'warn'" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Warning"><path d="M9 3 L16 15 H2 Z" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linejoin="round" /><path d="M9 8 V11" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" /></svg>
+              <svg v-else-if="c.level === 'bad'" width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Problem"><circle cx="9" cy="9" r="7" fill="none" stroke="#FCA5A5" stroke-width="1.8" /><path d="M6.5 6.5 L11.5 11.5 M11.5 6.5 L6.5 11.5" stroke="#FCA5A5" stroke-width="1.8" stroke-linecap="round" /></svg>
+              <svg v-else width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Waiting"><circle cx="9" cy="9" r="6" fill="none" stroke="#9AA4B2" stroke-width="1.8" stroke-dasharray="3 3" /></svg>
+              <span>{{ c.text }} <a v-if="c.link" :href="c.link.href">{{ c.link.label }}</a></span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <!-- Recently -->
+      <section aria-labelledby="recent-h" style="display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+          <h2 id="recent-h" class="a-h2">Recently</h2>
+          <a href="./troubleshooting" style="font-size: 14px">Full log</a>
+        </div>
+        <ol class="a-list" v-if="events.length">
+          <li v-for="(e, i) in events" :key="i">
+            <span class="event-time">{{ formatTime(e.at) }}</span>
+            <span :class="{ 'event-refused': e.kind === 'refused' }">{{ e.text }}<template v-if="e.kind === 'refused'"> · <a href="./pin">Devices</a></template></span>
+          </li>
+        </ol>
+        <p v-else class="a-muted" style="margin: 0">Nothing yet since Apollo started. Pairings, launches and connections show up here.</p>
+      </section>
+    </app-shell>
   </div>
 </body>
 
 <script type="module">
   import { createApp } from 'vue'
   import { initApp } from './init'
-  import Navbar from './Navbar.vue'
-  import ClientCard from './ClientCard.vue'
-  import ResourceCard from './ResourceCard.vue'
-  import ApolloVersion from './apollo_version'
+  import AppShell from './shell/AppShell.vue'
+  import { api, status, pollStatus, refreshStatus, formatTime, restartAndReload } from './shell/api.js'
+  import { toast, toastError, ask } from './shell/ui.js'
+  import { PRESETS, playProblem } from './shell/perms.js'
 
-  console.log("Hello, Apollo!")
-  let app = createApp({
-    components: {
-      Navbar,
-      ClientCard,
-      ResourceCard
-    },
+  const app = createApp({
+    components: { AppShell },
     data() {
       return {
-        version: null,
-        githubVersion: null,
-        notifyPreReleases: false,
-        preReleaseVersion: null,
-        loading: true,
-        logs: null,
+        status,
+        clients: [],
+        clientsLoaded: false,
+        fatal: [],
+        pin: '',
+        pinName: '',
+        pairing: false,
+        busy: false,
+        now: Date.now(),
       }
-    },
-    async created() {
-      try {
-        let config = await fetch("./api/config").then((r) => r.json());
-        this.notifyPreReleases = config.notify_pre_releases;
-        this.version = new ApolloVersion(null, config.version);
-        console.log("Version: ", this.version.version)
-        this.githubVersion = new ApolloVersion(await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases/latest").then((r) => r.json()), null);
-        console.log("GitHub Version: ", this.githubVersion.version)
-        if (this.githubVersion) {
-          this.preReleaseVersion = new ApolloVersion((await fetch("https://api.github.com/repos/ClassicOldSong/Apollo/releases").then((r) => r.json())).find(release => release.prerelease), null);
-          console.log("Pre-Release Version: ", this.preReleaseVersion.version)
-        }
-      } catch (e) {
-        console.error(e);
-      }
-      try {
-        this.logs = (await fetch("./api/logs").then(r => r.text()))
-      } catch (e) {
-        console.error(e);
-      }
-      this.loading = false;
     },
     computed: {
-      installedVersionNotStable() {
-        if (!this.githubVersion || !this.version) {
-          return false;
-        }
-        return this.version.isGreater(this.githubVersion);
+      s() { return status.data },
+      watching() { return this.s?.sessions || [] },
+      events() { return (this.s?.events || []).slice(0, 8) },
+      ago() {
+        const secs = Math.max(0, Math.round((this.now - status.at) / 1000))
+        return secs < 2 ? 'just now' : `${secs} s ago`
       },
-      stableBuildAvailable() {
-        if (!this.githubVersion || !this.version) {
-          return false;
-        }
-        return this.githubVersion.isGreater(this.version);
-      },
-      preReleaseBuildAvailable() {
-        if (!this.preReleaseVersion || !this.githubVersion || !this.version) {
-          return false;
-        }
-        return this.preReleaseVersion.isGreater(this.version, true) && this.preReleaseVersion.isGreater(this.githubVersion, true);
-      },
-      buildVersionIsDirty() {
-        return this.version.version?.split(".").length === 5 &&
-          this.version.version.indexOf("dirty") !== -1
-      },
-      /** Parse the text errors, calculating the text, the timestamp and the level */
-      fancyLogs() {
-        if (!this.logs) return [];
-        let regex = /(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}]):\s/g;
-        let rawLogLines = (this.logs.split(regex)).splice(1);
-        let logLines = []
-        for (let i = 0; i < rawLogLines.length; i += 2) {
-          logLines.push({ timestamp: rawLogLines[i], level: rawLogLines[i + 1].split(":")[0], value: rawLogLines[i + 1] });
-        }
-        return logLines;
-      }
-    }
-  });
+      checks() {
+        const s = this.s
+        if (!s) return []
+        const out = []
+        const silence = s.pairing_servers_silence
+        if (silence < 0) out.push({ level: 'wait', text: 'Pairing and launch servers are starting' })
+        else if (silence <= 15) out.push({ level: 'ok', text: 'Moonlight can reach this PC (pairing and launch servers answer)' })
+        else out.push({ level: 'bad', text: `The pairing and launch servers haven't answered for ${silence} s. Apollo restarts itself at 120 s.` })
 
-  initApp(app);
+        const c = s.console
+        if (c) {
+          const away = (c.other_sessions || [])[0]
+          if (!c.console_user) {
+            if (away) out.push({ level: 'bad', text: `${away.user} is in a Remote Desktop session, so nobody is at the console and apps can't start. Close Remote Desktop and Apollo moves the session back.` })
+            else out.push({ level: 'bad', text: "Nobody is signed in at this PC, so apps can't start. Sign in at the PC." })
+          } else if (c.apollo_session !== c.console_session) {
+            out.push({ level: 'warn', text: `${c.console_user} is signed in at the console, but Apollo is running in another session. Restart Apollo.` })
+          } else {
+            out.push({ level: 'ok', text: `${c.console_user} is signed in at the console, so apps can start` })
+          }
+        }
+
+        if (s.vdisplay_status !== undefined) {
+          const v = s.vdisplay_status
+          if (v === 0) out.push({ level: 'ok', text: 'Virtual display driver ready' })
+          else if (v === 1) out.push({ level: 'wait', text: 'Virtual display driver: not checked yet' })
+          else if (v === -2) out.push({ level: 'bad', text: "The virtual display driver's version doesn't match this Apollo. Reinstall the SudoVDA driver." })
+          else out.push({ level: 'bad', text: "The virtual display driver isn't working. Streams fall back to your real monitor." })
+        }
+
+        for (const d of this.clients) {
+          const problem = playProblem(d.perm)
+          if (problem) out.push({ level: 'warn', text: `${d.name || 'An unnamed device'} ${problem}.`, link: { href: './pin', label: 'Let it play' } })
+        }
+        if (this.clientsLoaded && !this.clients.length) {
+          out.push({ level: 'wait', text: 'No devices paired yet.', link: { href: './pin', label: 'Pair one' } })
+        }
+        return out
+      },
+    },
+    created() {
+      this.stopPolling = pollStatus(3000)
+      setInterval(() => { this.now = Date.now() }, 1000)
+      this.loadClients()
+      setInterval(() => { if (document.visibilityState === 'visible') this.loadClients() }, 15000)
+      this.loadFatal()
+    },
+    methods: {
+      formatTime,
+      coverUrl(uuid) { return `./api/apps/image?uuid=${encodeURIComponent(uuid)}` },
+      presetLabel(id) { return PRESETS.find(p => p.id === id)?.label || id },
+      presetSummary(id) { return (PRESETS.find(p => p.id === id)?.summary || '').toLowerCase() },
+      async loadClients() {
+        try {
+          const r = await api.get('./api/clients/list')
+          this.clients = (r.named_certs || []).map(c => ({ ...c, perm: parseInt(c.perm, 10) }))
+          this.clientsLoaded = true
+        } catch (e) { /* the health card just leaves devices out */ }
+      },
+      async loadFatal() {
+        try {
+          const log = await api.text('./api/logs')
+          this.fatal = log.split('\n')
+            .filter(l => /\]: Fatal: /.test(l))
+            .map(l => l.replace(/^\[[^\]]*\]: Fatal: /, ''))
+            .slice(-5)
+        } catch (e) { /* ignore */ }
+      },
+      async pair() {
+        this.pairing = true
+        const name = this.pinName.trim()
+        try {
+          await api.post('./api/pin', { pin: this.pin.trim(), name })
+          toast(`Paired ${name || 'the device'}. It can: ${this.presetLabel(this.s?.new_client_perm || 'play')}.`)
+          this.pin = ''
+          this.pinName = ''
+          setTimeout(() => this.loadClients(), 1000)
+        } catch (e) {
+          toastError(new Error("Pairing didn't work. Check the PIN is the one Moonlight shows right now, and try again."))
+        } finally {
+          this.pairing = false
+        }
+      },
+      async quitApp() {
+        const name = this.s?.app?.name
+        if (!await ask({ title: `Quit ${name}?`, body: 'Unsaved progress may be lost. Connected devices go back to the app list.', confirm: 'Quit', danger: true })) return
+        this.busy = true
+        try {
+          await api.post('./api/apps/close')
+          toast(`${name} closed`)
+        } catch (e) { toastError(e) } finally { this.busy = false; refreshStatus() }
+      },
+      async disconnect(w) {
+        this.busy = true
+        try {
+          await api.post('./api/clients/disconnect', { uuid: w.uuid })
+          toast(`Disconnected ${w.name}. The app keeps running.`)
+        } catch (e) { toastError(e) } finally { this.busy = false; setTimeout(refreshStatus, 800) }
+      },
+      async restart() {
+        if (!await ask({ title: 'Restart Apollo?', body: 'Streams in progress will drop. This page reconnects by itself.', confirm: 'Restart' })) return
+        this.busy = true
+        toast('Restarting… this page reloads when Apollo is back.', 'ok', 0)
+        restartAndReload()
+      },
+    },
+  })
+
+  initApp(app)
 </script>
+</html>

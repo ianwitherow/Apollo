@@ -21,6 +21,7 @@ extern "C" {
 
 // local includes
 #include "config.h"
+#include "events.h"
 #include "crypto.h"
 #include "display_device.h"
 #include "globals.h"
@@ -1960,6 +1961,21 @@ namespace stream {
       return session.device_uuid == uuid;
     }
 
+    info_t describe(session_t &session) {
+      const auto &m = session.config.monitor;
+      return {
+        session.device_name,
+        session.device_uuid,
+        m.width,
+        m.height,
+        m.encodingFramerate / 1000.0,
+        m.videoFormat,
+        m.dynamicRange > 0,
+        m.input_only,
+        session.state.load(),
+      };
+    }
+
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm) {
       session.permission = newPerm;
       if (!(newPerm & crypto::PERM::_allow_view)) {
@@ -2083,6 +2099,7 @@ namespace stream {
         platf::streaming_will_stop();
       }
 
+      events::note("disconnect", session.device_name + " disconnected");
       BOOST_LOG(debug) << "Session ended"sv;
     }
 
@@ -2116,6 +2133,7 @@ namespace stream {
       session.videoThread = std::thread {videoThread, &session};
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
+      events::note("connect", session.device_name + " connected");
 
       // If this is the first session, invoke the platform callbacks
       if (++running_sessions == 1) {

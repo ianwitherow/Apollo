@@ -216,6 +216,12 @@ namespace nvhttp {
   nlohmann::json get_all_clients();
 
   /**
+   * @brief How long the pairing/launch servers have gone without running queued work.
+   * @return The longer of the two silences in seconds, or -1 if they aren't running yet.
+   */
+  int pairing_servers_silence();
+
+  /**
    * @brief Remove all paired clients.
    * @examples
    * nvhttp::erase_all_clients();

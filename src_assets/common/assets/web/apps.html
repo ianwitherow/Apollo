@@ -1,953 +1,622 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
-      <%- header %>
-      <style>
-        .precmd-head {
-          width: 200px;
-        }
-
-        .monospace {
-          font-family: monospace;
-        }
-
-        .cover-finder {}
-
-        .cover-finder .cover-results {
-          max-height: 400px;
-          overflow-x: hidden;
-          overflow-y: auto;
-        }
-
-        .cover-finder .cover-results.busy * {
-          cursor: wait !important;
-          pointer-events: none;
-        }
-
-        .cover-container {
-          padding-top: 133.33%;
-          position: relative;
-        }
-
-        .cover-container.result {
-          cursor: pointer;
-        }
-
-        .spinner-border {
-          position: absolute;
-          left: 0;
-          top: 0;
-          right: 0;
-          bottom: 0;
-          margin: auto;
-        }
-
-        .cover-container img {
-          display: block;
-          position: absolute;
-          top: 0;
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-        }
-
-        .config-page {
-          padding: 1em;
-          border: 1px solid #dee2e6;
-          border-top: none;
-        }
-
-        td {
-          padding: 0 0.5em;
-        }
-
-        .env-table td {
-          padding: 0.25em;
-          border-bottom: rgba(0, 0, 0, 0.25) 1px solid;
-          vertical-align: top;
-        }
-
-        .actions-col {
-          min-width: 150px;
-        }
-
-        .pre-wrap {
-          white-space: pre-wrap;
-        }
-
-        .dragover {
-          border-top: 2px solid #ffc400;
-        }
-      </style>
+  <%- header %>
+  <style>
+    .apps-layout { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+    .apps-list { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+    .apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+    .app-tile {
+      display: flex; flex-direction: column; gap: 8px; text-align: left;
+      background: none; border: 0; padding: 0; color: var(--text);
+    }
+    .app-tile .cover {
+      width: 100%; aspect-ratio: 3 / 4; border-radius: 12px; object-fit: cover;
+      background: var(--chip); display: block;
+      outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .12s;
+    }
+    .app-tile:hover .cover { outline-color: var(--line-strong); }
+    .app-tile.selected .cover { outline-color: var(--accent); }
+    .app-tile.drop-before .cover { box-shadow: -6px 0 0 -2px var(--accent); }
+    .app-tile.dragging { opacity: .4; }
+    .app-tile .name { font-weight: 600; line-height: 1.3; }
+    .app-tile .sub { font-size: 13px; color: var(--faint); margin-top: -4px; }
+    .app-tile .sub.live { color: var(--accent-soft); }
+    .add-tile {
+      aspect-ratio: 3 / 4; border-radius: 12px; border: 1px dashed #3A4451; background: transparent; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    }
+    .add-tile:hover { border-color: var(--accent); color: var(--text); }
+    .editor {
+      flex: 1 1 380px; min-width: 0; position: sticky; top: 24px;
+      max-height: calc(100vh - 48px); overflow-y: auto;
+    }
+    .editor-cover { display: flex; gap: 14px; align-items: center; }
+    .editor-cover img { width: 72px; aspect-ratio: 3 / 4; border-radius: 8px; object-fit: cover; background: var(--chip); }
+    .cmd-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .cmd-row .a-input { flex: 1 1 0; }
+    .env-table td { padding: 4px 12px 4px 0; vertical-align: top; font-size: 13px; }
+    .env-table td:first-child { font-family: var(--font-mono); white-space: nowrap; color: var(--text-2); }
+    .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; max-height: 60vh; overflow-y: auto; }
+    .covers button { background: none; border: 0; padding: 0; color: var(--text); display: flex; flex-direction: column; gap: 4px; font-size: 13px; text-align: left; }
+    .covers img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; background: var(--chip); }
+    .covers button:hover img { outline: 2px solid var(--accent); outline-offset: 2px; }
+    dialog.covers-dialog { width: min(720px, calc(100vw - 40px)); }
+    .dirty-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); margin-left: 8px; vertical-align: middle; }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <Navbar></Navbar>
-  <div class="container">
-    <div class="my-4" v-if="!showEditForm">
-        <h1>{{ $t('apps.applications_title') }}</h1>
-        <div>{{ $t('apps.applications_desc') }}</div>
-        <div>{{ $t('apps.applications_reorder_desc') }}</div>
-        <div class="pre-wrap">{{ $t('apps.applications_tips') }}</div>
-    </div>
-    <div class="my-4" v-else>
-        <h1>{{ editForm.name || "&lt; NO NAME &gt;"}}</h1>
-        <div>
-          <button @click="showEditForm = false" class="btn btn-secondary me-2 mt-2">
-            <i class="fas fa-xmark"></i> {{ $t('_common.cancel') }}
-          </button>
-          <button class="btn btn-primary me-2 mt-2" :disabled="actionDisabled || !editForm.name.trim()" @click="save">
-            <i class="fas fa-floppy-disk"></i> {{ $t('_common.save') }}
-          </button>
-          <button class="btn btn-success mt-2" @click="exportLauncherFile(editForm)" :disabled="!editForm.uuid">
-            <i class="fas fa-arrow-up-from-bracket"></i> {{ $t('apps.export_launcher_file') }}
-          </button>
-        </div>
-    </div>
-    <div class="card p-4" v-if="!showEditForm">
-      <table class="table">
-        <thead>
-          <tr>
-            <th scope="col">{{ $t('apps.name') }}</th>
-            <th scope="col" class="text-end actions-col">{{ $t('apps.actions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(app,i) in apps"
-            :key="app.uuid"
-            :class="{dragover: app.dragover}"
-            draggable="true"
-            @dragstart="onDragStart($event, i)"
-            @dragenter="onDragEnter($event, app)"
-            @dragover="onDragOver($event)"
-            @dragleave="onDragLeave(app)"
-            @dragend="onDragEnd()"
-            @drop="onDrop($event, app, i)"
-          >
-            <td @dblclick="exportLauncherFile(app)">{{app.name || ' '}}</td>
-            <td v-if="app.uuid" class="text-end">
-              <button class="btn btn-primary me-1" :disabled="actionDisabled" @click="editApp(app)">
-                <i class="fas fa-edit"></i>
-              </button>
-              <button class="btn btn-danger me-1" :disabled="actionDisabled" @click="showDeleteForm(app)">
-                <i class="fas fa-trash"></i>
-              </button>
-              <button class="btn btn-warning" :disabled="actionDisabled" @click="closeApp()" v-if="currentApp === app.uuid">
-                <i class="fas fa-stop"></i>
-              </button>
-              <a class="btn btn-success" :disabled="actionDisabled" @click.prevent="launchApp(event, app)" :href="'art://launch?host_uuid=' + hostUUID + '&host_name=' + hostName + '&app_uuid=' + app.uuid + '&app_name=' + app.name" v-else>
-                <i class="fas fa-play"></i>
-              </a>
-            </td>
-            <td v-else></td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="mt-2">
-        <button class="btn btn-primary" @click="newApp" :disabled="actionDisabled">
-          <i class="fas fa-plus"></i> {{ $t('apps.add_new') }}
-        </button>
-        <button class="btn btn-secondary float-end" @click="alphabetizeApps" :disabled="actionDisabled" v-if="!listReordered">
-          <i class="fas fa-sort-alpha-up"></i> {{ $t('apps.alphabetize') }}
-        </button>
-        <button class="btn btn-warning float-end" @click="saveOrder" :disabled="actionDisabled" v-if="listReordered">
-          <i class="fas fa-floppy-disk"></i> {{ $t('apps.save_order') }}
-        </button>
-      </div>
-    </div>
-    <div class="edit-form card mt-2" v-else>
-      <div class="p-4">
-        <!-- Application Name -->
-        <div class="mb-3">
-          <label for="appName" class="form-label">{{ $t('apps.app_name') }}</label>
-          <div class="input-group dropup">
-            <input type="text" class="form-control" id="appName" aria-describedby="appNameHelp" v-model="editForm.name" />
-            <button class="btn btn-secondary dropdown-toggle" type="button" id="findCoverToggle"
-              aria-expanded="false" @click="showCoverFinder" ref="coverFinderDropdown">
-              {{ $t('apps.find_cover') }} (Online)
+<body>
+  <div id="app" v-cloak>
+    <app-shell page="apps">
+      <div class="apps-layout">
+        <section class="apps-list" aria-labelledby="apps-h">
+          <header class="a-page-head" style="align-items: center">
+            <h1 id="apps-h" class="a-h1">Apps</h1>
+            <button type="button" class="a-btn primary" @click="newApp">Add an app</button>
+          </header>
+          <div class="a-row" style="justify-content: space-between">
+            <p class="a-muted" style="margin: 0">Drag to reorder: Moonlight shows them in this order.</p>
+            <button type="button" class="a-btn link" @click="sortAZ" :disabled="busy || apps.length < 2">Sort A–Z</button>
+          </div>
+
+          <div class="a-alert" v-if="!loaded"><div class="a-spinner"></div><span>Loading apps…</span></div>
+          <div class="apps-grid" v-else @dragover.prevent>
+            <button v-for="(a, i) in apps" :key="a.uuid" type="button" class="app-tile"
+                    :class="{ selected: selected === a.uuid, dragging: dragFrom === i, 'drop-before': dropAt === i && dragFrom !== i && dragFrom !== i - 1 }"
+                    draggable="true"
+                    @click="select(a)"
+                    @dragstart="dragStart($event, i)" @dragend="dragEnd"
+                    @dragover.prevent="dropAt = i" @drop.prevent="drop(i)"
+                    :aria-pressed="String(selected === a.uuid)">
+              <img class="cover" :src="coverUrl(a)" alt="" loading="lazy" draggable="false">
+              <span class="name">{{ a.name }}</span>
+              <span class="sub" :class="{ live: isRunning(a) }">{{ subline(a) }}</span>
             </button>
-            <div class="dropdown-menu dropdown-menu-end w-50 cover-finder overflow-hidden"
-              aria-labelledby="findCoverToggle">
-              <div class="modal-header px-2">
-                <h4 class="modal-title">{{ $t('apps.covers_found') }}</h4>
-                <button type="button" class="btn-close mr-2" aria-label="Close" @click="closeCoverFinder"></button>
+            <button type="button" class="add-tile" @click="newApp"
+                    @dragover.prevent="dropAt = apps.length" @drop.prevent="drop(apps.length)"
+                    :class="{ 'drop-before': dropAt === apps.length && dragFrom >= 0 && dragFrom !== apps.length - 1 }">
+              <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 6 V22 M6 14 H22" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+              Add an app
+            </button>
+          </div>
+        </section>
+
+        <section class="a-card editor" aria-labelledby="edit-h" v-if="form">
+          <div style="display: flex; justify-content: space-between; gap: 12px; align-items: baseline">
+            <h2 id="edit-h" class="a-h2">{{ form.name || 'New app' }}<span v-if="dirty" class="dirty-dot" title="Unsaved changes"></span></h2>
+            <span class="a-row" style="gap: 4px" v-if="form.uuid">
+              <button type="button" class="a-btn small" @click="move(-1)" :disabled="indexOf(form.uuid) <= 0" aria-label="Move earlier in the list">◀</button>
+              <button type="button" class="a-btn small" @click="move(1)" :disabled="indexOf(form.uuid) >= apps.length - 1" aria-label="Move later in the list">▶</button>
+            </span>
+          </div>
+
+          <div class="a-field">
+            <label for="app-name">Name</label>
+            <input id="app-name" class="a-input" v-model="form.name" required>
+          </div>
+
+          <div class="editor-cover">
+            <img :src="previewUrl" alt="">
+            <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1">
+              <div class="a-row" style="gap: 6px">
+                <button type="button" class="a-btn small" @click="findCovers">Find art online</button>
+                <button type="button" class="a-btn small" v-if="form['image-path']" @click="form['image-path'] = ''">Use the default</button>
               </div>
-              <div class="modal-body cover-results px-3 pt-3" :class="{ busy: coverFinderBusy }">
-                <div class="row">
-                  <div v-if="coverSearching" class="col-12 col-sm-6 col-lg-4 mb-3">
-                    <div class="cover-container">
-                      <div class="spinner-border" role="status">
-                        <span class="visually-hidden">{{ $t('apps.loading') }}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div v-for="(cover,i) in coverCandidates" :key="'i'" class="col-12 col-sm-6 col-lg-4 mb-3"
-                    @click="useCover(cover)">
-                    <div class="cover-container result">
-                      <img class="rounded" :src="cover.url" />
-                    </div>
-                    <label class="d-block text-nowrap text-center text-truncate">
-                      {{cover.name}}
-                    </label>
-                  </div>
+              <input class="a-input mono" v-model="form['image-path']" placeholder="Picture file (PNG or JPG)" aria-label="Picture file">
+            </div>
+          </div>
+
+          <div class="a-field">
+            <label for="app-cmd">Command</label>
+            <textarea id="app-cmd" ref="cmd" class="a-textarea" rows="3" v-model="form.cmd" placeholder="Leave empty to stream the desktop"></textarea>
+            <div class="a-help">Filled in for each stream with the device's values. Insert:</div>
+            <div class="a-row" style="gap: 6px">
+              <button v-for="v in quickVars" :key="v" type="button" class="a-chip" @click="insertVar(v)" :title="'Inserts $(' + v + ')'">{{ v.replace('APOLLO_CLIENT_', '') }}</button>
+            </div>
+          </div>
+
+          <div class="a-field">
+            <label for="app-wd">Working folder</label>
+            <input id="app-wd" class="a-input mono" v-model="form['working-dir']" placeholder="Defaults to the command's folder">
+          </div>
+
+          <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px">
+            <legend class="a-label" style="padding: 0; margin-bottom: 8px">Display</legend>
+            <label class="a-check">
+              <input type="checkbox" v-model="form['virtual-display']">
+              <span>Stream on a virtual display sized to the device</span>
+            </label>
+            <div class="a-field" v-if="platform === 'windows'">
+              <label for="app-primary">Make it the primary display while streaming</label>
+              <select id="app-primary" class="a-select" v-model="primaryMode">
+                <option value="">Use the global setting ({{ globalPrimary ? 'on' : 'off' }})</option>
+                <option value="on">Yes</option>
+                <option value="off">No</option>
+              </select>
+              <span class="a-help">So the game opens where you're looking. Your usual primary comes back afterwards. Applies when the stream uses a virtual display.</span>
+            </div>
+            <div class="a-field" v-if="platform === 'windows' && form['virtual-display']">
+              <label for="app-scale">Resolution scale: {{ form['scale-factor'] }}%</label>
+              <input id="app-scale" type="range" min="20" max="200" step="1" v-model="form['scale-factor']" style="accent-color: var(--accent)">
+            </div>
+          </fieldset>
+
+          <details class="a-more">
+            <summary>More options</summary>
+            <div style="display: flex; flex-direction: column; gap: 16px; padding-top: 12px">
+              <label class="a-check" v-if="platform === 'windows'">
+                <input type="checkbox" v-model="form.elevated">
+                <span>Run as administrator</span>
+              </label>
+              <div class="a-field" v-if="platform !== 'macos'">
+                <label for="app-pad">Controller type</label>
+                <select id="app-pad" class="a-select" v-model="form.gamepad">
+                  <option value="">Use the global setting</option>
+                  <option value="disabled">No controller</option>
+                  <option value="auto">Automatic</option>
+                  <template v-if="platform === 'windows'">
+                    <option value="ds4">DualShock 4</option>
+                    <option value="x360">Xbox 360</option>
+                  </template>
+                  <template v-if="platform === 'linux'">
+                    <option value="ds5">DualSense</option>
+                    <option value="switch">Switch Pro</option>
+                    <option value="xone">Xbox One</option>
+                  </template>
+                </select>
+              </div>
+
+              <div>
+                <div class="a-label" style="margin-bottom: 8px">Before it starts, and after it ends</div>
+                <label class="a-check" style="margin-bottom: 10px">
+                  <input type="checkbox" :checked="!form['exclude-global-prep-cmd']" @change="form['exclude-global-prep-cmd'] = !$event.target.checked">
+                  <span>Also run the global commands from Settings</span>
+                </label>
+                <div class="cmd-row" v-for="(c, i) in form['prep-cmd']" :key="'p' + i" style="flex-wrap: wrap">
+                  <input class="a-input mono" v-model="c.do" placeholder="Run before" :aria-label="'Run before, command ' + (i + 1)">
+                  <input class="a-input mono" v-model="c.undo" placeholder="Run after" :aria-label="'Run after, command ' + (i + 1)">
+                  <label class="a-check" v-if="platform === 'windows'" style="white-space: nowrap"><input type="checkbox" v-model="c.elevated"> Admin</label>
+                  <button type="button" class="a-btn small ghost-danger" @click="form['prep-cmd'].splice(i, 1)" aria-label="Remove">✕</button>
                 </div>
+                <button type="button" class="a-btn small" @click="addCmd(form['prep-cmd'])">Add a command pair</button>
               </div>
+
+              <div>
+                <div class="a-label" style="margin-bottom: 8px">When the stream pauses and resumes</div>
+                <label class="a-check" style="margin-bottom: 10px">
+                  <input type="checkbox" :checked="!form['exclude-global-state-cmd']" @change="form['exclude-global-state-cmd'] = !$event.target.checked">
+                  <span>Also run the global commands from Settings</span>
+                </label>
+                <div class="cmd-row" v-for="(c, i) in form['state-cmd']" :key="'s' + i" style="flex-wrap: wrap">
+                  <input class="a-input mono" v-model="c.do" placeholder="On resume" :aria-label="'On resume, command ' + (i + 1)">
+                  <input class="a-input mono" v-model="c.undo" placeholder="On pause" :aria-label="'On pause, command ' + (i + 1)">
+                  <label class="a-check" v-if="platform === 'windows'" style="white-space: nowrap"><input type="checkbox" v-model="c.elevated"> Admin</label>
+                  <button type="button" class="a-btn small ghost-danger" @click="form['state-cmd'].splice(i, 1)" aria-label="Remove">✕</button>
+                </div>
+                <button type="button" class="a-btn small" @click="addCmd(form['state-cmd'])">Add a command pair</button>
+              </div>
+
+              <div>
+                <div class="a-label" style="margin-bottom: 8px">Also start, and leave running</div>
+                <div class="cmd-row" v-for="(c, i) in form.detached" :key="'d' + i">
+                  <input class="a-input mono" v-model="form.detached[i]" :aria-label="'Detached command ' + (i + 1)">
+                  <button type="button" class="a-btn small ghost-danger" @click="form.detached.splice(i, 1)" aria-label="Remove">✕</button>
+                </div>
+                <button type="button" class="a-btn small" @click="form.detached.push('')">Add a command</button>
+              </div>
+
+              <label class="a-check">
+                <input type="checkbox" v-model="form['auto-detach']">
+                <span>Keep streaming if the command exits right away
+                  <span class="a-help">For launchers that start the real game and quit.</span></span>
+              </label>
+              <label class="a-check">
+                <input type="checkbox" v-model="form['wait-all']">
+                <span>Keep streaming until all its child processes exit</span>
+              </label>
+              <label class="a-check">
+                <input type="checkbox" v-model="form['terminate-on-pause']">
+                <span>Quit the app when the last device disconnects</span>
+              </label>
+              <div class="a-field" style="max-width: 220px">
+                <label for="app-timeout">Seconds to wait for it to close</label>
+                <input id="app-timeout" class="a-input" type="number" min="0" v-model="form['exit-timeout']">
+              </div>
+              <label class="a-check">
+                <input type="checkbox" v-model="form['allow-client-commands']">
+                <span>Run the device's own connect and disconnect commands</span>
+              </label>
+              <label class="a-check">
+                <input type="checkbox" v-model="form['use-app-identity']">
+                <span>Use the app's own identity for the virtual display
+                  <span class="a-help">Windows remembers display settings per identity.</span></span>
+              </label>
+              <label class="a-check" v-if="form['use-app-identity']">
+                <input type="checkbox" v-model="form['per-client-app-identity']">
+                <span>…separately for each device</span>
+              </label>
+              <div class="a-field">
+                <label for="app-output">Log the command's output to</label>
+                <input id="app-output" class="a-input mono" v-model="form.output" placeholder="Not logged">
+              </div>
+              <details class="a-more">
+                <summary>All the variables commands can use</summary>
+                <p class="a-help" style="margin: 8px 0">Use <span class="a-mono">$(NAME)</span> in a command, or read them as environment variables.</p>
+                <table class="env-table">
+                  <tr v-for="v in allVars" :key="v[0]"><td>{{ v[0] }}</td><td class="a-muted">{{ v[1] }}</td></tr>
+                </table>
+              </details>
+            </div>
+          </details>
+
+          <div class="a-row" style="justify-content: space-between; padding-top: 4px">
+            <div class="a-row" style="gap: 6px">
+              <button type="button" class="a-btn small ghost-danger" v-if="form.uuid" @click="remove" :disabled="busy">Delete</button>
+              <button type="button" class="a-btn small" v-if="form.uuid" @click="exportArt" title="A shortcut file for Artemis">Export .art</button>
+            </div>
+            <div class="a-row">
+              <button type="button" class="a-btn danger" v-if="form.uuid && isRunning(form)" @click="quitApp" :disabled="busy">Quit</button>
+              <button type="button" class="a-btn" v-else-if="form.uuid" @click="launch" :disabled="busy || dirty" :title="dirty ? 'Save first' : ''">Start here</button>
+              <button type="button" class="a-btn primary" @click="save" :disabled="busy || !form.name.trim()">Save</button>
             </div>
           </div>
-          <div id="appNameHelp" class="form-text">{{ $t('apps.app_name_desc') }}</div>
-        </div>
-        <!-- Application Image -->
-        <div class="mb-3">
-          <label for="appImagePath" class="form-label">{{ $t('apps.image') }}</label>
-          <input type="text" class="form-control monospace" id="appImagePath" aria-describedby="appImagePathHelp"
-            v-model="editForm['image-path']" />
-          <div id="appImagePathHelp" class="form-text">{{ $t('apps.image_desc') }}</div>
-        </div>
-        <!-- gamepad override -->
-        <div class="mb-3" v-if="platform !== 'macos'">
-          <label for="gamepad" class="form-label">{{ $t('config.gamepad') }}</label>
-          <select id="gamepad" class="form-select" v-model="editForm.gamepad">
-            <option value="">{{ $t('_common.default_global') }}</option>
-            <option value="disabled">{{ $t('_common.disabled') }}</option>
-            <option value="auto">{{ $t('_common.auto') }}</option>
-
-            <template v-if="platform === 'linux'">
-              <option value="ds5">{{ $t("config.gamepad_ds5") }}</option>
-              <option value="switch">{{ $t("config.gamepad_switch") }}</option>
-              <option value="xone">{{ $t("config.gamepad_xone") }}</option>
-            </template>
-
-            <template v-if="platform === 'windows'">
-              <option value="ds4">{{ $t('config.gamepad_ds4') }}</option>
-              <option value="x360">{{ $t('config.gamepad_x360') }}</option>
-            </template>
-
-          </select>
-          <div class="form-text">{{ $t('config.gamepad_desc') }}</div>
-        </div>
-        <!-- command -->
-        <div class="mb-3">
-          <label for="appCmd" class="form-label">{{ $t('apps.cmd') }}</label>
-          <input type="text" class="form-control monospace" id="appCmd" aria-describedby="appCmdHelp"
-            v-model="editForm.cmd" />
-          <div id="appCmdHelp" class="form-text">
-            {{ $t('apps.cmd_desc') }}<br>
-            <b>{{ $t('_common.note') }}</b> {{ $t('apps.cmd_note') }}
-          </div>
-        </div>
-        <!-- elevation -->
-        <Checkbox v-if="platform === 'windows'"
-                  class="mb-3"
-                  id="appElevation"
-                  label="_common.run_as"
-                  desc="apps.run_as_desc"
-                  v-model="editForm.elevated"
-                  default="false"
-        ></Checkbox>
-        <!-- detached -->
-        <div class="mb-3">
-          <label class="form-label">{{ $t('apps.detached_cmds') }}</label>
-          <div v-for="(c,i) in editForm.detached" class="d-flex justify-content-between my-2">
-            <input type="text" v-model="editForm.detached[i]" class="form-control monospace">
-            <button class="btn btn-danger mx-2" @click="editForm.detached.splice(i,1)">
-              <i class="fas fa-trash"></i>
-            </button>
-            <button class="btn btn-success" @click="editForm.detached.splice(i, 0, '')">
-              <i class="fas fa-plus"></i>
-            </button>
-          </div>
-          <div class="d-flex justify-content-between">
-            <button class="btn btn-success" @click="editForm.detached.push('');">
-              <i class="fas fa-plus mr-1"></i> {{ $t('apps.detached_cmds_add') }}
-            </button>
-          </div>
-          <div class="form-text">
-            {{ $t('apps.detached_cmds_desc') }}<br>
-            <b>{{ $t('_common.note') }}</b> {{ $t('apps.detached_cmds_note') }}
-          </div>
-        </div>
-        <!-- allow client commands -->
-        <Checkbox class="mb-3"
-                  id="clientCommands"
-                  label="apps.allow_client_commands"
-                  desc="apps.allow_client_commands_desc"
-                  v-model="editForm['allow-client-commands']"
-                  default="true"
-        ></Checkbox>
-        <!-- prep and state-cmd -->
-        <template v-for="type in ['prep', 'state']">
-          <Checkbox class="mb-3"
-                    :id="'excludeGlobal_' + type"
-                    :label="'apps.global_' + type + '_name'"
-                    :desc="'apps.global_' + type + '_desc'"
-                    v-model="editForm['exclude-global-' + type + '-cmd']"
-                    default="true"
-                    inverse-values
-          ></Checkbox>
-          <div class="mb-3">
-            <label class="form-label">{{ $t('apps.cmd_' + type + '_name') }}</label>
-            <div class="form-text pre-wrap">{{ $t('apps.cmd_' + type + '_desc') }}</div>
-            <table class="table" v-if="editForm[type + '-cmd'].length > 0">
-              <thead>
-                <tr>
-                  <th scope="col"><i class="fas fa-play"></i> {{ $t('_common.do_cmd') }}</th>
-                  <th scope="col"><i class="fas fa-undo"></i> {{ $t('_common.undo_cmd') }}</th>
-                  <th scope="col" v-if="platform === 'windows'">
-                    <i class="fas fa-shield-alt"></i> {{ $t('_common.run_as') }}
-                  </th>
-                  <th scope="col"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(c, i) in editForm[type + '-cmd']">
-                  <td>
-                    <input type="text" class="form-control monospace" v-model="c.do" />
-                  </td>
-                  <td>
-                    <input type="text" class="form-control monospace" v-model="c.undo" />
-                  </td>
-                  <td v-if="platform === 'windows'" class="align-middle">
-                    <Checkbox :id="type + '-cmd-admin-' + i"
-                              label="_common.elevated"
-                              desc=""
-                              v-model="c.elevated"
-                    ></Checkbox>
-                  </td>
-                  <td class="text-end">
-                    <button class="btn btn-danger mx-2" @click="editForm[type + '-cmd'].splice(i,1)">
-                      <i class="fas fa-trash"></i>
-                    </button>
-                    <button class="btn btn-success" @click="addCmd(editForm[type + '-cmd'], i)">
-                      <i class="fas fa-plus"></i>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div class="d-flex justify-content-start mb-3 mt-3">
-              <button class="btn btn-success" @click="addCmd(editForm[type + '-cmd'], -1)">
-                <i class="fas fa-plus mr-1"></i> {{ $t('apps.add_cmds') }}
-              </button>
-            </div>
-          </div>
-        </template>
-        <!-- working dir -->
-        <div class="mb-3">
-          <label for="appWorkingDir" class="form-label">{{ $t('apps.working_dir') }}</label>
-          <input type="text" class="form-control monospace" id="appWorkingDir" aria-describedby="appWorkingDirHelp"
-            v-model="editForm['working-dir']" />
-          <div id="appWorkingDirHelp" class="form-text">{{ $t('apps.working_dir_desc') }}</div>
-        </div>
-        <!-- output -->
-        <div class="mb-3">
-          <label for="appOutput" class="form-label">{{ $t('apps.output_name') }}</label>
-          <input type="text" class="form-control monospace" id="appOutput" aria-describedby="appOutputHelp"
-            v-model="editForm.output" />
-          <div id="appOutputHelp" class="form-text">{{ $t('apps.output_desc') }}</div>
-        </div>
-        <!-- auto-detach -->
-        <Checkbox class="mb-3"
-                  id="autoDetach"
-                  label="apps.auto_detach"
-                  desc="apps.auto_detach_desc"
-                  v-model="editForm['auto-detach']"
-                  default="true"
-        ></Checkbox>
-        <!-- wait for all processes -->
-        <Checkbox class="mb-3"
-                  id="waitAll"
-                  label="apps.wait_all"
-                  desc="apps.wait_all_desc"
-                  v-model="editForm['wait-all']"
-                  default="true"
-        ></Checkbox>
-        <!-- terminate on pause -->
-        <Checkbox class="mb-3"
-                  id="terminateOnPause"
-                  label="apps.terminate_on_pause"
-                  desc="apps.terminate_on_pause_desc"
-                  v-model="editForm['terminate-on-pause']"
-                  default="false"
-        ></Checkbox>
-        <!-- exit timeout -->
-        <div class="mb-3">
-          <label for="exitTimeout" class="form-label">{{ $t('apps.exit_timeout') }}</label>
-          <input type="number" class="form-control monospace" id="exitTimeout" aria-describedby="exitTimeoutHelp"
-                 v-model="editForm['exit-timeout']" min="0" placeholder="5" />
-          <div id="exitTimeoutHelp" class="form-text">{{ $t('apps.exit_timeout_desc') }}</div>
-        </div>
-        <!-- use virtual display -->
-        <Checkbox class="mb-3"
-                  id="virtualDisplay"
-                  label="apps.virtual_display"
-                  desc="apps.virtual_display_desc"
-                  v-model="editForm['virtual-display']"
-                  default="false"
-        ></Checkbox>
-        <!-- use app identity -->
-        <Checkbox class="mb-3"
-                  id="useAppIdentity"
-                  label="apps.use_app_identity"
-                  desc="apps.use_app_identity_desc"
-                  v-model="editForm['use-app-identity']"
-                  default="false"
-        ></Checkbox>
-        <!-- per-client app identity -->
-        <Checkbox class="mb-3"
-                  v-if="editForm['use-app-identity']"
-                  id="perClientAppIdentity"
-                  label="apps.per_client_app_identity"
-                  desc="apps.per_client_app_identity_desc"
-                  v-model="editForm['per-client-app-identity']"
-                  default="false"
-        ></Checkbox>
-        <!-- resolution scale factor -->
-        <div class="mb-3" v-if="platform === 'windows'">
-          <label for="resolutionScaleFactor" class="form-label">{{ $t('apps.resolution_scale_factor') }}: {{editForm['scale-factor']}}%</label>
-          <input type="range" step="1" min="20" max="200" class="form-range" id="resolutionScaleFactor" v-model="editForm['scale-factor']"/>
-          <div class="form-text">{{ $t('apps.resolution_scale_factor_desc') }}</div>
-        </div>
-        <div class="env-hint alert alert-info overflow-auto">
-          <div class="form-text">
-            <h4>{{ $t('apps.env_vars_about') }}</h4>
-            {{ $t('apps.env_vars_desc') }}
-          </div>
-          <table class="env-table">
-            <tr>
-              <td><b>{{ $t('apps.env_var_name') }}</b></td>
-              <td><b></b></td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_APP_ID</td>
-              <td>{{ $t('apps.env_app_id') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_APP_NAME</td>
-              <td>{{ $t('apps.env_app_name') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_APP_UUID</td>
-              <td>{{ $t('apps.env_app_uuid') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_APP_STATUS</td>
-              <td>{{ $t('apps.env_app_status') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_UUID</td>
-              <td>{{ $t('apps.env_client_uuid') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_NAME</td>
-              <td>{{ $t('apps.env_client_name') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_WIDTH</td>
-              <td>{{ $t('apps.env_client_width') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_HEIGHT</td>
-              <td>{{ $t('apps.env_client_height') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_FPS</td>
-              <td>{{ $t('apps.env_client_fps') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_HDR</td>
-              <td>{{ $t('apps.env_client_hdr') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_GCMAP</td>
-              <td>{{ $t('apps.env_client_gcmap') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_HOST_AUDIO</td>
-              <td>{{ $t('apps.env_client_host_audio') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_ENABLE_SOPS</td>
-              <td>{{ $t('apps.env_client_enable_sops') }}</td>
-            </tr>
-            <tr>
-              <td style="font-family: monospace">APOLLO_CLIENT_AUDIO_CONFIGURATION</td>
-              <td>{{ $t('apps.env_client_audio_config') }}</td>
-            </tr>
-          </table>
-
-          <template v-if="platform === 'windows'">
-            <div class="form-text"><b>{{ $t('apps.env_rtss_cli_example') }}</b>
-              <pre>cmd /C \path\to\rtss-cli.exe limit:set %APOLLO_CLIENT_FPS%</pre>
-            </div>
-          </template>
-          <template v-if="platform === 'linux'">
-            <div class="form-text"><b>{{ $t('apps.env_xrandr_example') }}</b>
-              <pre>sh -c "xrandr --output HDMI-1 --mode \"${APOLLO_CLIENT_WIDTH}x${APOLLO_CLIENT_HEIGHT}\" --rate ${APOLLO_CLIENT_FPS}"</pre>
-            </div>
-          </template>
-          <template v-if="platform === 'macos'">
-            <div class="form-text"><b>{{ $t('apps.env_displayplacer_example') }}</b>
-              <pre>sh -c "displayplacer "id:&lt;screenId&gt; res:${APOLLO_CLIENT_WIDTH}x${APOLLO_CLIENT_HEIGHT} hz:${APOLLO_CLIENT_FPS} scaling:on origin:(0,0) degree:0""</pre>
-            </div>
-          </template>
-
-          <div class="form-text">
-            <a
-              href="https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2app__examples.html"
-              target="_blank"
-              class="text-decoration-none"
-            >
-              {{ $t('_common.see_more') }}
-            </a>
-          </div>
-        </div>
-
-        <div class="alert alert-info">
-          <i class="fa-solid fa-xl fa-circle-info"></i> {{ $t('apps.env_sunshine_compatibility') }}
-        </div>
-
-        <!-- Save buttons -->
-        <div class="d-flex">
-          <button @click="showEditForm = false" class="btn btn-secondary me-2">
-            <i class="fas fa-xmark"></i> {{ $t('_common.cancel') }}
-          </button>
-          <button class="btn btn-primary" :disabled="actionDisabled || !editForm.name.trim()" @click="save">
-            <i class="fas fa-floppy-disk"></i> {{ $t('_common.save') }}
-          </button>
-        </div>
+        </section>
+        <section class="a-card editor" v-else-if="loaded">
+          <h2 class="a-h2">Pick an app</h2>
+          <p class="a-muted" style="margin: 0">Choose one on the left to change it, or add a new one.</p>
+        </section>
       </div>
-    </div>
+
+      <dialog ref="coverDialog" class="a-dialog covers-dialog" @close="coverOpen = false">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px">
+          <h2 class="a-h2">Art for “{{ coverQuery }}”</h2>
+          <button type="button" class="a-btn small" @click="$refs.coverDialog.close()">Close</button>
+        </div>
+        <form class="a-row" style="margin-bottom: 14px" @submit.prevent="searchCovers">
+          <input class="a-input" v-model="coverQuery" aria-label="Search for" style="flex: 1">
+          <button class="a-btn">Search</button>
+        </form>
+        <div v-if="coverSearching" class="a-row"><div class="a-spinner"></div><span class="a-muted">Searching the games database…</span></div>
+        <p v-else-if="!coverResults.length" class="a-muted">Nothing found. Try a shorter name, or the name as it was released.</p>
+        <div class="covers" v-else :style="{ opacity: coverSaving ? .5 : 1 }">
+          <button v-for="c in coverResults" :key="c.key" type="button" @click="useCover(c)" :disabled="coverSaving">
+            <img :src="c.url" alt="" loading="lazy">
+            <span>{{ c.name }}</span>
+          </button>
+        </div>
+      </dialog>
+    </app-shell>
   </div>
 </body>
+
 <script type="module">
   import { createApp } from 'vue'
   import { initApp } from './init'
-  import Navbar from './Navbar.vue'
-  import Checkbox from './Checkbox.vue'
-  import { Dropdown } from 'bootstrap/dist/js/bootstrap'
+  import AppShell from './shell/AppShell.vue'
+  import { api, status, refreshStatus, pollStatus } from './shell/api.js'
+  import { toast, toastError, ask } from './shell/ui.js'
 
-  const newApp = {
-    "name": "New App",
-    "output": "",
-    "cmd": "",
-    "exclude-global-prep-cmd": false,
-    "exclude-global-state-cmd": false,
-    "elevated": false,
-    "auto-detach": true,
-    "wait-all": true,
-    "exit-timeout": 5,
-    "prep-cmd": [],
-    "state-cmd": [],
-    "detached": [],
-    "image-path": "",
-    "scale-factor": 100,
-    "use-app-identity": false,
-    "per-client-app-identity": false,
-    "allow-client-commands": true,
-    "virtual-display": false,
-    "terminate-on-pause": false,
-    "gamepad": ""
-  }
+  const blank = () => ({
+    name: '',
+    output: '',
+    cmd: '',
+    'working-dir': '',
+    'exclude-global-prep-cmd': false,
+    'exclude-global-state-cmd': false,
+    elevated: false,
+    'auto-detach': true,
+    'wait-all': true,
+    'exit-timeout': 5,
+    'prep-cmd': [],
+    'state-cmd': [],
+    detached: [],
+    'image-path': '',
+    'scale-factor': 100,
+    'use-app-identity': false,
+    'per-client-app-identity': false,
+    'allow-client-commands': true,
+    'virtual-display': true,
+    'terminate-on-pause': false,
+    gamepad: '',
+  })
+
+  const ALL_VARS = [
+    ['APOLLO_APP_NAME', 'The app’s name'],
+    ['APOLLO_APP_UUID', 'The app’s ID'],
+    ['APOLLO_APP_STATUS', 'STARTING, RUNNING, RESUMING or TERMINATING'],
+    ['APOLLO_CLIENT_NAME', 'The device’s name'],
+    ['APOLLO_CLIENT_UUID', 'The device’s ID'],
+    ['APOLLO_CLIENT_WIDTH', 'Stream width in pixels'],
+    ['APOLLO_CLIENT_HEIGHT', 'Stream height in pixels'],
+    ['APOLLO_CLIENT_FPS', 'Frame rate, e.g. 60.000'],
+    ['APOLLO_CLIENT_HDR', 'true if the device asked for HDR'],
+    ['APOLLO_CLIENT_GCMAP', 'Which controllers are connected (bit mask)'],
+    ['APOLLO_CLIENT_HOST_AUDIO', 'true if sound also plays on this PC'],
+    ['APOLLO_CLIENT_ENABLE_SOPS', 'true if the game’s settings may be optimized'],
+    ['APOLLO_CLIENT_AUDIO_CONFIGURATION', '2.0, 5.1 or 7.1'],
+  ]
 
   const app = createApp({
-    components: {
-      Navbar,
-      Checkbox
-    },
+    components: { AppShell },
     data() {
       return {
         apps: [],
-        showEditForm: false,
-        actionDisabled: false,
-        editForm: null,
-        detachedCmd: "",
+        loaded: false,
+        platform: '',
+        globalPrimary: true,
+        hostName: '',
+        hostUUID: '',
+        selected: null,
+        form: null,
+        original: '',
+        busy: false,
+        dragFrom: -1,
+        dropAt: -1,
+        coverOpen: false,
+        coverQuery: '',
         coverSearching: false,
-        coverFinderBusy: false,
-        coverCandidates: [],
-        platform: "",
-        currentApp: "",
-        draggingApp: -1,
-        hostName: "",
-        hostUUID: "",
-        listReordered: false
-      };
+        coverSaving: false,
+        coverResults: [],
+        quickVars: ['APOLLO_CLIENT_WIDTH', 'APOLLO_CLIENT_HEIGHT', 'APOLLO_CLIENT_FPS', 'APOLLO_CLIENT_HDR', 'APOLLO_CLIENT_NAME'],
+        allVars: ALL_VARS,
+        coverBust: 0,
+        pendingCover: null,
+      }
+    },
+    computed: {
+      dirty() { return !!this.form && JSON.stringify(this.form) !== this.original },
+      primaryMode: {
+        get() {
+          const v = this.form?.['virtual-display-primary']
+          return v === true ? 'on' : v === false ? 'off' : ''
+        },
+        set(mode) {
+          if (mode === 'on') this.form['virtual-display-primary'] = true
+          else if (mode === 'off') this.form['virtual-display-primary'] = false
+          else delete this.form['virtual-display-primary']
+        },
+      },
+      previewUrl() {
+        const path = (this.form?.['image-path'] || '').trim()
+        const saved = this.apps.find(a => a.uuid === this.form?.uuid)
+        if (saved && (saved['image-path'] || '') === path) return this.coverUrl(saved)
+        if (this.pendingCover && this.pendingCover.path === path) return this.pendingCover.url
+        return './api/apps/image?uuid=none'
+      },
     },
     created() {
-      this.loadApps();
-
-      fetch("./api/config", {
-        credentials: 'include'
+      this.load()
+      pollStatus(5000)
+      api.get('./api/config').then((c) => {
+        this.platform = c.platform
+        this.globalPrimary = !['disabled', 'false', 'off', '0'].includes(String(c.virtual_display_primary ?? 'enabled'))
+      }).catch(toastError)
+      window.addEventListener('beforeunload', (e) => {
+        if (this.dirty) { e.preventDefault(); e.returnValue = '' }
       })
-        .then(r => r.json())
-        .then(r => this.platform = r.platform);
     },
     methods: {
-      onDragStart(e, idx) {
-        if (this.showEditForm) {
-          e.preventDefault();
-          return;
-        }
-
-        this.draggingApp = idx;
-        this.apps.push({})
-      },
-      onDragEnter(e, app) {
-        if (this.draggingApp < 0) {
-          return;
-        }
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        app.dragover = true;
-      },
-      onDragOver(e) {
-        if (this.draggingApp < 0) {
-          return;
-        }
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-      },
-      onDragLeave(app) {
-        app.dragover = false;
-      },
-      onDragEnd() {
-        this.draggingApp = -1;
-        this.apps.pop();
-      },
-      onDrop(e, app, idx) {
-        app.dragover = false;
-        if (this.draggingApp < 0) {
-          return;
-        }
-        e.preventDefault();
-
-        if (idx === this.draggingApp || idx - 1 === this.draggingApp) {
-          return;
-        }
-
-        const draggedApp = this.apps[this.draggingApp];
-        this.apps.splice(this.draggingApp, 1);
-
-        if (idx > this.draggingApp) {
-          idx -= 1;
-        }
-
-        this.apps.splice(idx, 0, draggedApp);
-
-        this.listReordered = true;
-      },
-      alphabetizeApps() {
-        let orderStat = 0;
-        this.apps.sort((a, b) => {
-          const result = a.name.localeCompare(b.name);
-          orderStat += result;
-          return result;
-        });
-        this.listReordered = orderStat !== this.apps.length - 1;
-        if (!this.listReordered) {
-          alert(this.$t('apps.already_ordered'));
-        }
-      },
-      saveOrder() {
-        this.actionDisabled = true;
-
-        const reorderedUUIDs = this.apps.reduce((reordered, i) => {
-          if (i.uuid) {
-            reordered.push(i.uuid)
+      async load(selectUuid) {
+        try {
+          const r = await api.get('./api/apps')
+          this.apps = (r.apps || []).filter(a => a.uuid)
+          this.hostName = r.host_name
+          this.hostUUID = r.host_uuid
+          if (selectUuid) {
+            const a = this.apps.find(x => x.uuid === selectUuid)
+            if (a) this.edit(a)
           }
-          return reordered
-        }, [])
-
-        fetch("./api/apps/reorder", {
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          method: 'POST',
-          body: JSON.stringify({order: reorderedUUIDs})
-        })
-        .then(r => r.json())
-        .then((r) => {
-          if (!r.status) {
-            alert(this.$t("apps.reorder_failed") + r.error);
-          }
-        })
-        .finally(() => {
-          return this.loadApps();
-        })
-        .finally(() => {
-          this.actionDisabled = false;
-        })
-
-      },
-      loadApps() {
-        return fetch("./api/apps", {
-          credentials: 'include'
-        })
-        .then(r => r.json())
-        .then(r => {
-          this.apps = r.apps.filter(i => i.uuid).map(i => ({...i, launching: false, dragover: false}));
-          this.currentApp = r.current_app;
-          this.hostName = r.host_name;
-          this.hostUUID = r.host_uuid;
-          this.listReordered = false;
-        });
-      },
-      newApp() {
-        this.editForm = Object.assign({}, newApp);
-        this.showEditForm = true;
-      },
-      launchApp(event, app) {
-        const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].indexOf(location.hostname) >= 0
-
-        if (!isLocalHost && confirm(this.$t('apps.launch_local_client'))) {
-          const link = document.createElement('a');
-          link.href = event.target.href;
-          link.click();
-          return;
+        } catch (e) {
+          toastError(e)
+        } finally {
+          this.loaded = true
         }
-
-        if (confirm(this.$t('apps.launch_warning'))) {
-          this.actionDisabled = true;
-          fetch("./api/apps/launch", {
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            method: 'POST',
-            body: JSON.stringify({ uuid: app.uuid })
-          })
-          .then(r => r.json())
-          .then(r => {
-            if (!r.status) {
-              alert(this.$t('apps.launch_failed') + r.error);
+      },
+      coverUrl(a) {
+        return `./api/apps/image?uuid=${encodeURIComponent(a.uuid)}&v=${encodeURIComponent(a['image-path'] || '')}${this.coverBust}`
+      },
+      isRunning(a) { return !!a.uuid && status.data?.app?.uuid === a.uuid },
+      subline(a) {
+        if (this.isRunning(a)) {
+          const who = (status.data?.sessions || []).map(s => s.name).filter(Boolean)
+          return who.length ? `Running on ${who.join(', ')}` : 'Running'
+        }
+        return a['virtual-display'] ? 'Virtual display' : 'Main display'
+      },
+      indexOf(uuid) { return this.apps.findIndex(a => a.uuid === uuid) },
+      async confirmLeave() {
+        if (!this.dirty) return true
+        return ask({ title: 'Discard your changes?', body: `${this.form.name || 'This app'} has changes you haven't saved.`, confirm: 'Discard', danger: true })
+      },
+      edit(a) {
+        // Apollo treats a missing key as off, unlike a brand-new app's defaults.
+        this.form = Object.assign(blank(), { 'virtual-display': false }, JSON.parse(JSON.stringify(a)))
+        delete this.form.id
+        this.original = JSON.stringify(this.form)
+        this.selected = a.uuid
+      },
+      async select(a) {
+        if (this.selected === a.uuid) return
+        if (!await this.confirmLeave()) return
+        this.edit(a)
+      },
+      async newApp() {
+        if (!await this.confirmLeave()) return
+        this.form = blank()
+        this.original = JSON.stringify(this.form)
+        this.selected = null
+        this.$nextTick(() => document.getElementById('app-name')?.focus())
+      },
+      addCmd(list) {
+        list.push(this.platform === 'windows' ? { do: '', undo: '', elevated: false } : { do: '', undo: '' })
+      },
+      insertVar(v) {
+        const el = this.$refs.cmd
+        const text = `$(${v})`
+        const cmd = this.form.cmd || ''
+        const at = el && document.activeElement === el ? el.selectionStart : (el?.selectionStart ?? cmd.length)
+        const end = el?.selectionEnd ?? at
+        this.form.cmd = cmd.slice(0, at) + text + cmd.slice(end)
+        this.$nextTick(() => {
+          if (!el) return
+          el.focus()
+          el.selectionStart = el.selectionEnd = at + text.length
+        })
+      },
+      async save() {
+        const f = JSON.parse(JSON.stringify(this.form))
+        f.name = f.name.trim()
+        if (!f.name) return
+        f['exit-timeout'] = parseInt(f['exit-timeout']) || 5
+        f['scale-factor'] = parseInt(f['scale-factor']) || 100
+        f['image-path'] = String(f['image-path'] || '').trim().replace(/"/g, '')
+        f.detached = (f.detached || []).map(s => s.trim()).filter(Boolean)
+        f['prep-cmd'] = (f['prep-cmd'] || []).filter(c => (c.do || '').trim() || (c.undo || '').trim())
+        f['state-cmd'] = (f['state-cmd'] || []).filter(c => (c.do || '').trim() || (c.undo || '').trim())
+        delete f.id
+        this.busy = true
+        const before = new Set(this.apps.map(a => a.uuid))
+        try {
+          await api.post('./api/apps', f)
+          await this.load()
+          const uuid = f.uuid || this.apps.find(a => !before.has(a.uuid) && a.name === f.name)?.uuid
+          const saved = this.apps.find(a => a.uuid === uuid)
+          if (saved) this.edit(saved)
+          toast(`Saved ${f.name}`)
+        } catch (e) {
+          toastError(e)
+        } finally {
+          this.busy = false
+        }
+      },
+      async remove() {
+        const name = this.form.name
+        if (!await ask({ title: `Delete ${name}?`, body: 'It disappears from Moonlight on every device.', confirm: 'Delete', danger: true })) return
+        this.busy = true
+        try {
+          await api.post('./api/apps/delete', { uuid: this.form.uuid })
+          this.form = null
+          this.selected = null
+          toast(`Deleted ${name}`)
+          await this.load()
+        } catch (e) { toastError(e) } finally { this.busy = false }
+      },
+      async launch() {
+        if (!await ask({ title: `Start ${this.form.name} on this PC?`, body: 'It starts here without a device watching. Connect from Moonlight to see it.', confirm: 'Start' })) return
+        this.busy = true
+        try {
+          await api.post('./api/apps/launch', { uuid: this.form.uuid })
+          toast(`Started ${this.form.name}`)
+        } catch (e) { toastError(e) } finally { this.busy = false; refreshStatus() }
+      },
+      async quitApp() {
+        if (!await ask({ title: `Quit ${this.form.name}?`, body: 'Unsaved progress may be lost.', confirm: 'Quit', danger: true })) return
+        this.busy = true
+        try {
+          await api.post('./api/apps/close')
+          toast(`${this.form.name} closed`)
+        } catch (e) { toastError(e) } finally { this.busy = false; refreshStatus() }
+      },
+      async saveOrder() {
+        this.busy = true
+        try {
+          await api.post('./api/apps/reorder', { order: this.apps.map(a => a.uuid) })
+          toast('Order saved')
+        } catch (e) {
+          toastError(e)
+          await this.load()
+        } finally { this.busy = false }
+      },
+      dragStart(e, i) {
+        this.dragFrom = i
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', String(i))
+      },
+      dragEnd() { this.dragFrom = -1; this.dropAt = -1 },
+      drop(to) {
+        const from = this.dragFrom
+        this.dragEnd()
+        if (from < 0 || to === from || to === from + 1) return
+        const [moved] = this.apps.splice(from, 1)
+        this.apps.splice(to > from ? to - 1 : to, 0, moved)
+        this.saveOrder()
+      },
+      move(delta) {
+        const i = this.indexOf(this.form.uuid)
+        const j = i + delta
+        if (i < 0 || j < 0 || j >= this.apps.length) return
+        const [moved] = this.apps.splice(i, 1)
+        this.apps.splice(j, 0, moved)
+        this.saveOrder()
+      },
+      sortAZ() {
+        const sorted = [...this.apps].sort((a, b) => a.name.localeCompare(b.name))
+        if (sorted.every((a, i) => a === this.apps[i])) {
+          toast('Already in A–Z order')
+          return
+        }
+        this.apps = sorted
+        this.saveOrder()
+      },
+      exportArt() {
+        const a = this.form
+        const content = `# Artemis app entry\n# Exported by Apollo\n\n[host_uuid] ${this.hostUUID}\n[host_name] ${this.hostName}\n[app_uuid] ${a.uuid}\n[app_name] ${a.name}\n`
+        const link = document.createElement('a')
+        link.href = `data:text/plain;charset=utf-8,${encodeURIComponent(content)}`
+        link.download = `${a.name}.art`
+        link.click()
+      },
+      findCovers() {
+        this.coverQuery = (this.form.name || '').trim()
+        this.$refs.coverDialog.showModal()
+        this.coverOpen = true
+        this.searchCovers()
+      },
+      async searchCovers() {
+        const name = this.coverQuery.trim()
+        this.coverResults = []
+        if (!name) return
+        this.coverSearching = true
+        const db = 'https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages'
+        const bucket = name.substring(0, 2).toLowerCase().replace(/[^a-z\d]/g, '') || '@'
+        const wanted = name.replace(/\s+/g, '.').toLowerCase()
+        try {
+          const r = await fetch(`${db}/buckets/${bucket}.json`)
+          if (!r.ok) throw new Error('The games database didn’t answer')
+          const maps = await r.json()
+          const ids = Object.keys(maps).filter(id => maps[id].name.replace(/\s+/g, '.').toLowerCase().startsWith(wanted)).slice(0, 40)
+          const games = await Promise.all(ids.map(id => fetch(`${db}/games/${id}.json`).then(r => r.json()).catch(() => null)))
+          this.coverResults = games.filter(g => g?.cover?.url).map((g) => {
+            const thumb = g.cover.url
+            const slug = thumb.substring(thumb.lastIndexOf('/') + 1, thumb.lastIndexOf('.'))
+            return {
+              name: g.name,
+              key: `igdb_${g.id}`,
+              url: `https://images.igdb.com/igdb/image/upload/t_cover_big/${slug}.jpg`,
+              saveUrl: `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${slug}.png`,
             }
           })
-          .finally(() => {
-            this.actionDisabled = false;
-            this.loadApps()
-          });
+        } catch (e) {
+          toastError(e)
+        } finally {
+          this.coverSearching = false
         }
       },
-      closeApp() {
-        if (confirm(this.$t('apps.close_warning'))) {
-          this.actionDisabled = true;
-          fetch("./api/apps/close", {
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            method: 'POST',
-          })
-          .then((r) => r.json())
-          .then((r) => {
-            if (!r.status) {
-              alert("apps.close_failed")
-            }
-          })
-          .finally(() => {
-            this.actionDisabled = false;
-            this.loadApps()
-          });
-        }
-      },
-      editApp(app) {
-        this.editForm = Object.assign({}, newApp, JSON.parse(JSON.stringify(app)));
-        this.showEditForm = true;
-      },
-      exportLauncherFile(app) {
-        const link = document.createElement('a');
-        const fileContent = `# Artemis app entry
-# Exported by Apollo
-# https://github.com/ClassicOldSong/Apollo
-
-[host_uuid] ${this.hostUUID}
-[host_name] ${this.hostName}
-[app_uuid] ${app.uuid}
-[app_name] ${app.name}
-`;
-        link.href = `data:text/plain;charset=utf-8,${encodeURIComponent(fileContent)}`;
-        link.download = `${app.name}.art`;
-        link.click();
-      },
-      showDeleteForm(app) {
-        const resp = confirm(
-          "Are you sure to delete " + app.name + "?"
-        );
-        if (resp) {
-          this.actionDisabled = true;
-          fetch("./api/apps/delete", {
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            method: 'POST',
-            body: JSON.stringify({ uuid: app.uuid })
-          }).then((r) => r.json())
-          .then((r) => {
-            if (!r.status) {
-              alert("Delete failed! " + r.error);
-            }
-          })
-          .finally(() => {
-            this.actionDisabled = false;
-            this.loadApps();
-          });
-        }
-      },
-      addCmd(cmdArr, idx) {
-        const template = {
-          do: "",
-          undo: ""
-        };
-
-        if (this.platform === 'windows') {
-          template.elevated = false;
-        }
-
-        if (idx < 0) {
-          cmdArr.push(template);
-        } else {
-          cmdArr.splice(idx, 0, template);
-        }
-      },
-      showCoverFinder($event) {
-        this.coverCandidates = [];
-        this.coverSearching = true;
-        const ref = this.$refs.coverFinderDropdown;
-        if (!ref) {
-          console.error("Ref not found!");
-          return;
-        }
-        this.coverFinderDropdown = Dropdown.getInstance(ref);
-        if (!this.coverFinderDropdown) {
-          this.coverFinderDropdown = new Dropdown(ref);
-          if (!this.coverFinderDropdown) {
-            return;
-          }
-        }
-        this.coverFinderDropdown.show();
-        function getSearchBucket(name) {
-          let bucket = name.substring(0, Math.min(name.length, 2)).toLowerCase().replaceAll(/[^a-z\d]/g, '');
-          if (!bucket) {
-            return '@';
-          }
-          return bucket;
-        }
-
-        function searchCovers(name) {
-          if (!name) {
-            return Promise.resolve([]);
-          }
-          let searchName = name.replaceAll(/\s+/g, '.').toLowerCase();
-
-          // Use raw.githubusercontent.com to avoid CORS issues as we migrate the CNAME
-          let dbUrl = "https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages";
-          let bucket = getSearchBucket(name);
-          return fetch(`${dbUrl}/buckets/${bucket}.json`).then(function (r) {
-            if (!r.ok) throw new Error("Failed to search covers");
-            return r.json();
-          }).then(maps => Promise.all(Object.keys(maps).map(id => {
-            let item = maps[id];
-            if (item.name.replaceAll(/\s+/g, '.').toLowerCase().startsWith(searchName)) {
-              return fetch(`${dbUrl}/games/${id}.json`).then(function (r) {
-                return r.json();
-              }).catch(() => null);
-            }
-            return null;
-          }).filter(item => item)))
-            .then(results => results
-              .filter(item => item && item.cover && item.cover.url)
-              .map(game => {
-                const thumb = game.cover.url;
-                const dotIndex = thumb.lastIndexOf('.');
-                const slashIndex = thumb.lastIndexOf('/');
-                if (dotIndex < 0 || slashIndex < 0) {
-                  return null;
-                }
-                const slug = thumb.substring(slashIndex + 1, dotIndex);
-                return {
-                  name: game.name,
-                  key: `igdb_${game.id}`,
-                  url: `https://images.igdb.com/igdb/image/upload/t_cover_big/${slug}.jpg`,
-                  saveUrl: `https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${slug}.png`,
-                }
-              }).filter(item => item));
-        }
-
-        searchCovers(this.editForm["name"].toString().trim())
-          .then(list => this.coverCandidates = list)
-          .finally(() => this.coverSearching = false);
-      },
-      closeCoverFinder() {
-        const ref = this.$refs.coverFinderDropdown;
-        if (!ref) {
-          return;
-        }
-        const dropdown = this.coverFinderDropdown = Dropdown.getInstance(ref);
-        if (!dropdown) {
-          return;
-        }
-        dropdown.hide();
-      },
-      useCover(cover) {
-        this.coverFinderBusy = true;
-        fetch("./api/covers/upload", {
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          method: 'POST',
-          body: JSON.stringify({
-            key: cover.key,
-            url: cover.saveUrl,
-          })
-        }).then(r => {
-          if (!r.ok) throw new Error("Failed to download covers");
-          return r.json();
-        }).then(body => this.editForm["image-path"] = body.path)
-          .then(() => this.closeCoverFinder())
-          .finally(() => this.coverFinderBusy = false);
-      },
-      save() {
-        this.editForm.name = this.editForm.name.trim();
-        if (!this.editForm.name) {
-          return;
-        }
-        this.editForm["exit-timeout"] = parseInt(this.editForm["exit-timeout"]) || 5
-        this.editForm["scale-factor"] = parseInt(this.editForm["scale-factor"]) || 100
-        this.editForm["image-path"] = this.editForm["image-path"].toString().trim().replace(/"/g, '');
-        delete this.editForm.id;
-        delete this.editForm.launching;
-        delete this.editForm.dragover;
-        fetch("./api/apps", {
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          method: 'POST',
-          body: JSON.stringify(this.editForm),
-        }).then((r) => r.json())
-        .then((r) => {
-          if (!r.status) {
-            alert(this.$t('apps.save_failed') + r.error);
-            throw new Error(`App save failed: ${r.error}`);
-          }
-        })
-        .then(() => {
-          this.showEditForm = false;
-          this.loadApps();
-        });
+      async useCover(c) {
+        this.coverSaving = true
+        try {
+          const r = await api.post('./api/covers/upload', { key: c.key, url: c.saveUrl })
+          this.form['image-path'] = r.path
+          this.pendingCover = { path: r.path, url: c.url }
+          this.$refs.coverDialog.close()
+          toast('Picture downloaded. Save the app to keep it.')
+        } catch (e) { toastError(e) } finally { this.coverSaving = false }
       },
     },
-  });
+  })
 
-  app.directive('dropdown-show', {
-    mounted: function (el, binding) {
-      el.addEventListener('show.bs.dropdown', binding.value);
-    }
-  });
-
-  initApp(app);
+  initApp(app)
 </script>
+</html>

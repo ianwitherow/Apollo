@@ -22,6 +22,7 @@
 
 // local includes
 #include "config.h"
+#include "events.h"
 #include "display_device.h"
 #include "file_handler.h"
 #include "globals.h"
@@ -46,6 +47,20 @@
 using namespace std::literals;
 
 namespace nvhttp {
+  // Last time each server's thread ran a watchdog beat (steady_clock ticks; 0 = not running yet).
+  static std::atomic<std::int64_t> https_last_beat {0};
+  static std::atomic<std::int64_t> http_last_beat {0};
+
+  int pairing_servers_silence() {
+    auto a = https_last_beat.load();
+    auto b = http_last_beat.load();
+    if (!a || !b) {
+      return -1;
+    }
+    auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto silence = std::chrono::steady_clock::duration(now - std::min(a, b));
+    return (int) std::chrono::duration_cast<std::chrono::seconds>(silence).count();
+  }
 
   namespace fs = std::filesystem;
   namespace pt = boost::property_tree;
@@ -672,6 +687,11 @@ namespace nvhttp {
         named_cert_p->perm = crypto::perm_from_preset(config::nvhttp.new_client_perm);
       }
       BOOST_LOG(info) << "Paired [" << named_cert_p->name << "] with permissions 0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec;
+      {
+        auto p = named_cert_p->perm;
+        const char *can = p == PERM::_all ? "Full" : p == PERM::_play ? "Play" : p == PERM::_default ? "View" : "custom permissions";
+        events::note("pair", "Paired " + named_cert_p->name + " (" + can + ")");
+      }
 
       named_cert_p->enable_legacy_ordering = true;
       named_cert_p->allow_client_commands = true;
@@ -967,6 +987,7 @@ namespace nvhttp {
         }
       } else {
         BOOST_LOG(warning) << "Permission Get ServerCommand denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+        events::note("refused", named_cert_p->name + " was refused server commands");
       }
 
       tree.put("root.Permission", std::to_string((uint32_t)named_cert_p->perm));
@@ -1173,6 +1194,7 @@ namespace nvhttp {
       }
     } else {
       BOOST_LOG(warning) << "Permission ListApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused listing apps");
 
       pt::ptree app_node;
 
@@ -1227,6 +1249,7 @@ namespace nvhttp {
 
     if (!(named_cert_p->perm & perm)) {
       BOOST_LOG(warning) << "Permission LaunchApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused starting an app");
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1401,6 +1424,7 @@ namespace nvhttp {
     auto named_cert_p = get_verified_cert(request);
     if (!(named_cert_p->perm & PERM::_allow_view)) {
       BOOST_LOG(warning) << "Permission ViewApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused watching the stream");
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1512,6 +1536,7 @@ namespace nvhttp {
     auto named_cert_p = get_verified_cert(request);
     if (!(named_cert_p->perm & PERM::launch)) {
       BOOST_LOG(warning) << "Permission CancelApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused quitting the app");
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1574,6 +1599,7 @@ namespace nvhttp {
       || !(named_cert_p->perm & PERM::clipboard_read)
     ) {
       BOOST_LOG(warning) << "Permission Read Clipboard denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused reading the clipboard");
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
@@ -1622,6 +1648,7 @@ namespace nvhttp {
       || !(named_cert_p->perm & PERM::clipboard_set)
     ) {
       BOOST_LOG(warning) << "Permission Write Clipboard denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
+      events::note("refused", named_cert_p->name + " was refused setting the clipboard");
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
@@ -1815,7 +1842,7 @@ namespace nvhttp {
         }
 
         // Each beat only lands if the server's thread gets to it.
-        auto send_beat = [](watched_io_t &watched, auto &beat) {
+        auto send_beat = [](watched_io_t &watched, auto &beat, std::atomic<std::int64_t> &published) {
           std::shared_ptr<SimpleWeb::io_context> io;
           {
             std::lock_guard lock(watched.mutex);
@@ -1826,12 +1853,13 @@ namespace nvhttp {
             *beat = clock::now().time_since_epoch().count();
             return;
           }
-          boost::asio::post(*io, [beat]() {
+          boost::asio::post(*io, [beat, &published]() {
             *beat = clock::now().time_since_epoch().count();
+            published = beat->load();
           });
         };
-        send_beat(https_io, https_beat);
-        send_beat(http_io, http_beat);
+        send_beat(https_io, https_beat, https_last_beat);
+        send_beat(http_io, http_beat, http_last_beat);
 
         auto check = [&](const char *name, auto &beat, handler_tracker_t &tracker) {
           auto silent = clock::now() - clock::time_point(clock::duration(beat->load()));
@@ -1882,6 +1910,8 @@ namespace nvhttp {
 
     stop_watchdog = true;
     watchdog.join();
+    https_last_beat = 0;
+    http_last_beat = 0;
 
     map_id_sess.clear();
 

@@ -1,103 +1,73 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
   <%- header %>
-    <style>
-      .config-page {
-        padding: 1em;
-        border: 1px solid #dee2e6;
-        border-top: none;
-      }
-
-      .pre-wrap {
-        white-space: pre-wrap;
-      }
-
-      .buttons {
-        padding: 1em 0;
-      }
-    </style>
+  <style>
+    .settings-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .settings-tabs button {
+      min-height: 38px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--line-strong); background: var(--raised); color: var(--text-2); font-size: 14px;
+    }
+    .settings-tabs button:hover { background: var(--hover); color: var(--text); }
+    .settings-tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+    .settings-body { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+    .settings-body .config-page { padding: 0; border: 0; }
+    .settings-body .mb-3 { margin-bottom: 1.25rem !important; }
+    .settings-body .form-label { font-weight: 500; color: var(--text); }
+    .settings-body h2, .settings-body h3 { font-family: var(--font-display); }
+    .pre-wrap { white-space: pre-wrap; }
+    .save-bar {
+      position: sticky; bottom: 0; z-index: 10;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end;
+      padding: 14px 0; background: linear-gradient(to top, var(--bg) 70%, transparent);
+    }
+    .save-bar .note { margin-right: auto; color: var(--faint); font-size: 14px; }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <Navbar></Navbar>
-  <div class="container">
-    <h1 class="my-4">{{ $t('config.configuration') }}</h1>
-    <div class="form" v-if="config">
-      <!-- Header -->
-      <ul class="nav nav-tabs">
-        <li class="nav-item" v-for="tab in tabs" :key="tab.id">
-          <a class="nav-link" :class="{'active': tab.id === currentTab}" href="#"
-            @click="currentTab = tab.id">{{tab.name}}</a>
-        </li>
-      </ul>
+<body>
+  <div id="app" v-cloak>
+    <app-shell page="settings">
+      <header class="a-page-head">
+        <div>
+          <h1 class="a-h1">Settings</h1>
+          <p class="a-sub">Most changes need a restart of Apollo to take effect. <a href="./password">Password and sign-in</a></p>
+        </div>
+      </header>
 
-      <!-- General Tab -->
-      <general
-        v-if="currentTab === 'general'"
-        :config="config"
-        :global-prep-cmd="global_prep_cmd"
-        :global-state-cmd="global_state_cmd"
-        :server-cmd="server_cmd"
-        :platform="platform">
-      </general>
+      <div class="a-alert" v-if="!config"><div class="a-spinner"></div><span>Loading settings…</span></div>
+      <template v-else>
+        <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+          <button v-for="tab in tabs" :key="tab.id" type="button" role="tab"
+                  :aria-selected="String(tab.id === currentTab)" @click="pickTab(tab.id)">{{ tab.name }}</button>
+        </div>
 
-      <!-- Input Tab -->
-      <inputs
-        v-if="currentTab === 'input'"
-        :config="config"
-        :platform="platform">
-      </inputs>
+        <div class="settings-body form" role="tabpanel">
+          <general
+            v-if="currentTab === 'general'"
+            :config="config"
+            :global-prep-cmd="global_prep_cmd"
+            :global-state-cmd="global_state_cmd"
+            :server-cmd="server_cmd"
+            :platform="platform">
+          </general>
+          <inputs v-if="currentTab === 'input'" :config="config" :platform="platform"></inputs>
+          <audio-video v-if="currentTab === 'av'" :config="config" :platform="platform" :vdisplay="vdisplayStatus"></audio-video>
+          <network v-if="currentTab === 'network'" :config="config" :platform="platform"></network>
+          <files v-if="currentTab === 'files'" :config="config" :platform="platform"></files>
+          <advanced v-if="currentTab === 'advanced'" :config="config" :platform="platform"></advanced>
+          <container-encoders :current-tab="currentTab" :config="config" :platform="platform"></container-encoders>
+        </div>
 
-      <!-- Audio/Video Tab -->
-      <audio-video
-        v-if="currentTab === 'av'"
-        :config="config"
-        :platform="platform"
-        :vdisplay="vdisplayStatus"
-      >
-      </audio-video>
-
-      <!-- Network Tab -->
-      <network
-        v-if="currentTab === 'network'"
-        :config="config"
-        :platform="platform">
-      </network>
-
-      <!-- Files Tab -->
-      <files
-        v-if="currentTab === 'files'"
-        :config="config"
-        :platform="platform">
-      </files>
-
-      <!-- Advanced Tab -->
-      <advanced
-        v-if="currentTab === 'advanced'"
-        :config="config"
-        :platform="platform">
-      </advanced>
-
-      <container-encoders
-        :current-tab="currentTab"
-        :config="config"
-        :platform="platform">
-      </container-encoders>
-    </div>
-
-    <!-- Save and Apply buttons -->
-    <div class="alert alert-success my-4" v-if="saved && !restarted">
-      <b>{{ $t('_common.success') }}</b> {{ $t('config.apply_note') }}
-    </div>
-    <div class="alert alert-success my-4" v-if="restarted">
-      <b>{{ $t('_common.success') }}</b> {{ $t('config.restart_note') }}
-    </div>
-    <div class="mb-3 buttons">
-      <button class="btn btn-primary" @click="save">{{ $t('_common.save') }}</button>
-      <button class="btn btn-success mx-2" @click="apply" v-if="saved && !restarted">{{ $t('_common.apply') }}</button>
-    </div>
+        <div class="save-bar">
+          <span class="note" v-if="saved && !restarted">Saved. Restart Apollo to use the new settings.</span>
+          <span class="note" v-else-if="restarted">Restarting…</span>
+          <button type="button" class="a-btn" @click="saveOnly" :disabled="busy">Save</button>
+          <button type="button" class="a-btn primary" @click="apply" :disabled="busy">Save and restart</button>
+        </div>
+      </template>
+    </app-shell>
   </div>
 </body>
 
@@ -105,7 +75,9 @@
 <script type="module">
   import { computed, createApp } from 'vue'
   import { initApp } from './init'
-  import Navbar from './Navbar.vue'
+  import AppShell from './shell/AppShell.vue'
+  import { toast, toastError } from './shell/ui.js'
+  import { restartAndReload } from './shell/api.js'
   import General from './configs/tabs/General.vue'
   import Inputs from './configs/tabs/Inputs.vue'
   import Network from './configs/tabs/Network.vue'
@@ -119,7 +91,7 @@
 
   const app = createApp({
     components: {
-      Navbar,
+      AppShell,
       General,
       Inputs,
       Network,
@@ -134,6 +106,7 @@
         platform: "",
         saved: false,
         restarted: false,
+        busy: false,
         config: null,
         currentTab: "general",
         vdisplayStatus: "1",
@@ -414,6 +387,17 @@
         });
     },
     methods: {
+      pickTab(id) {
+        this.currentTab = id
+        history.replaceState(null, '', '#' + id)
+      },
+      async saveOnly() {
+        this.busy = true
+        try {
+          if (await this.save()) toast('Saved. Restart Apollo to use the new settings.')
+          else toastError(new Error("Apollo didn't accept the settings"))
+        } catch (e) { toastError(e) } finally { this.busy = false }
+      },
       forceUpdate() {
         this.$forceUpdate()
       },
@@ -473,33 +457,18 @@
       },
       apply() {
         this.saved = this.restarted = false;
+        this.busy = true;
         let saved = this.save();
 
         saved.then((result) => {
+          this.busy = false;
+          if (result !== true) {
+            toastError(new Error("Apollo didn't accept the settings"));
+          }
           if (result === true) {
+            toast('Saved. Apollo is restarting; this page reloads by itself.');
             this.restarted = true;
-            setTimeout(() => {
-              this.saved = this.restarted = false;
-            }, 5000);
-            fetch("./api/restart", {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json'
-              }
-            })
-            .then((resp) => {
-              if (resp.status !== 200) {
-                location.reload();
-                return
-              }
-            })
-            .catch((e) => {
-              console.error(e);
-              setTimeout(() => {
-                location.reload();
-              }, 1000);
-              return;
-            });
+            restartAndReload();
           }
         });
       },

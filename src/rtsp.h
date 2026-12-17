@@ -83,6 +83,9 @@ namespace rtsp_stream {
   std::list<std::string>
   get_all_session_uuids();
 
+  std::list<std::shared_ptr<stream::session_t>>
+  get_all_sessions();
+
   /**
    * @brief Terminates all running streaming sessions.
    */

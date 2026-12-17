@@ -26,6 +26,7 @@
 
 // local includes
 #include "config.h"
+#include "events.h"
 #include "confighttp.h"
 #include "crypto.h"
 #include "display_device.h"
@@ -37,10 +38,13 @@
 #include "nvhttp.h"
 #include "platform/common.h"
 #include "process.h"
+#include "rtsp.h"
+#include "stream.h"
 #include "utility.h"
 #include "uuid.h"
 
 #ifdef _WIN32
+  #include "platform/windows/misc.h"
   #include "platform/windows/utils.h"
 #endif
 
@@ -1270,6 +1274,160 @@ namespace confighttp {
    *
    * @api_examples{/api/auth-mode| GET| null}
    */
+#ifdef _WIN32
+  /** The user signed in to a Windows session, or "" if nobody is. */
+  static std::string session_user(DWORD session_id) {
+    LPWSTR name = nullptr;
+    DWORD bytes = 0;
+    std::string user;
+    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session_id, WTSUserName, &name, &bytes) && name) {
+      user = platf::to_utf8(name);
+    }
+    if (name) {
+      WTSFreeMemory(name);
+    }
+    return user;
+  }
+
+  /**
+   * Whether apps can start: someone must be signed in at the console, and Apollo must be
+   * running in that session. A Remote Desktop session takes the user away from the console.
+   */
+  static nlohmann::json console_status() {
+    nlohmann::json out;
+    DWORD console = WTSGetActiveConsoleSessionId();
+    DWORD own = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &own);
+    out["console_session"] = console;
+    out["console_user"] = console == 0xFFFFFFFF ? "" : session_user(console);
+    out["apollo_session"] = own;
+
+    nlohmann::json away = nlohmann::json::array();
+    PWTS_SESSION_INFOW sessions = nullptr;
+    DWORD count = 0;
+    if (WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) {
+      for (DWORD i = 0; i < count; ++i) {
+        const auto &s = sessions[i];
+        if (s.SessionId == console || s.SessionId == 0) {
+          continue;
+        }
+        if (s.State != WTSDisconnected && s.State != WTSActive) {
+          continue;
+        }
+        auto user = session_user(s.SessionId);
+        if (user.empty()) {
+          continue;
+        }
+        away.push_back({{"session", s.SessionId}, {"user", user}, {"remote", s.State == WTSActive}});
+      }
+      WTSFreeMemory(sessions);
+    }
+    out["other_sessions"] = away;
+    return out;
+  }
+#endif
+
+  /**
+   * @brief Everything the Overview page shows: what's streaming, to whom, and whether
+   * Moonlight can reach and start apps on this PC.
+   *
+   * @api_examples{/api/status| GET| null}
+   */
+  void getStatus(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    nlohmann::json out;
+    out["status"] = true;
+    out["name"] = config::nvhttp.sunshine_name;
+    out["version"] = PROJECT_VERSION;
+    out["platform"] = SUNSHINE_PLATFORM;
+    out["auth_mode"] = config::sunshine.web_ui_auth.empty() ? "password" : config::sunshine.web_ui_auth;
+    out["has_password"] = !config::sunshine.username.empty();
+    out["logged_in_without_password"] = auth_bypassed(request);
+    out["new_client_perm"] = config::nvhttp.new_client_perm;
+    out["port"] = net::map_port(nvhttp::PORT_HTTP);
+
+    auto uuid = proc::proc.get_running_app_uuid();
+    if (!uuid.empty()) {
+      out["app"] = {
+        {"uuid", uuid},
+        {"name", proc::proc.get_running_app_name()},
+        {"since", proc::proc.get_running_app_since()},
+        {"virtual_display", proc::proc.virtual_display},
+        {"display", proc::proc.display_name},
+      };
+    } else {
+      out["app"] = nullptr;
+    }
+
+    static constexpr const char *codecs[] = {"H.264", "HEVC", "AV1"};
+    static constexpr const char *states[] = {"stopped", "stopping", "starting", "running"};
+    nlohmann::json sessions = nlohmann::json::array();
+    for (auto &session : rtsp_stream::get_all_sessions()) {
+      auto i = stream::session::describe(*session);
+      sessions.push_back({
+        {"name", i.device_name},
+        {"uuid", i.device_uuid},
+        {"width", i.width},
+        {"height", i.height},
+        {"fps", i.fps},
+        {"codec", i.video_format >= 0 && i.video_format < 3 ? codecs[i.video_format] : "?"},
+        {"ten_bit", i.ten_bit},
+        {"input_only", i.input_only},
+        {"state", states[std::clamp((int) i.state, 0, 3)]},
+      });
+    }
+    out["sessions"] = sessions;
+    out["pairing_servers_silence"] = nvhttp::pairing_servers_silence();
+    out["events"] = events::recent();
+
+#ifdef _WIN32
+    out["vdisplay_status"] = (int) proc::vDisplayDriverStatus;
+    out["virtual_display_primary"] = config::video.virtual_display_primary;
+    out["console"] = console_status();
+#endif
+    send_response(response, out);
+  }
+
+  /**
+   * @brief An app's cover picture, for the Apps page.
+   *
+   * @api_examples{/api/apps/image?uuid=...| GET| null}
+   */
+  void getAppImage(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    auto args = request->parse_query_string();
+    auto it = args.find("uuid");
+    std::string image_path;
+    if (it != args.end()) {
+      for (const auto &app : proc::proc.get_apps()) {
+        if (app.uuid == it->second) {
+          image_path = app.image_path;
+          break;
+        }
+      }
+    }
+    auto path = proc::validate_app_image_path(image_path);
+
+    auto ext = fs::path(path).extension().string();
+    boost::to_lower(ext);
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", ext == ".jpg" || ext == ".jpeg" ? "image/jpeg" : "image/png");
+    headers.emplace("Cache-Control", "private, max-age=86400");
+    headers.emplace("X-Frame-Options", "DENY");
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+      not_found(response, request);
+      return;
+    }
+    response->write(SimpleWeb::StatusCode::success_ok, in, headers);
+  }
+
   void getAuthMode(resp_https_t response, req_https_t request) {
     if (!checkIPOrigin(response, request)) {
       return;
@@ -1655,6 +1813,8 @@ namespace confighttp {
     server.resource["^/api/apps/delete$"]["POST"] = deleteApp;
     server.resource["^/api/apps/launch$"]["POST"] = launchApp;
     server.resource["^/api/apps/close$"]["POST"] = closeApp;
+    server.resource["^/api/apps/image$"]["GET"] = getAppImage;
+    server.resource["^/api/status$"]["GET"] = getStatus;
     server.resource["^/api/logs$"]["GET"] = getLogs;
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/config$"]["POST"] = saveConfig;

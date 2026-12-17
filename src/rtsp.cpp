@@ -616,6 +616,18 @@ namespace rtsp_stream {
       return nullptr;
     }
 
+    std::list<std::shared_ptr<stream::session_t>>
+    get_all_sessions() {
+      std::list<std::shared_ptr<stream::session_t>> sessions;
+      auto lg = _session_slots.lock();
+      for (auto &slot : *_session_slots) {
+        if (slot) {
+          sessions.push_back(slot);
+        }
+      }
+      return sessions;
+    }
+
     std::list<std::string>
     get_all_session_uuids() {
       std::list<std::string> uuids;
@@ -663,6 +675,10 @@ namespace rtsp_stream {
 
   std::list<std::string> get_all_session_uuids() {
     return server.get_all_session_uuids();
+  }
+
+  std::list<std::shared_ptr<stream::session_t>> get_all_sessions() {
+    return server.get_all_sessions();
   }
 
   void terminate_sessions() {

@@ -91,7 +91,7 @@ namespace proc {
     bool auto_detach;
     bool wait_all;
     bool virtual_display;
-    bool virtual_display_primary;
+    std::optional<bool> virtual_display_primary;  ///< Unset: follow config::video.virtual_display_primary
     bool use_app_identity;
     bool per_client_app_identity;
     bool allow_client_commands;
@@ -137,6 +137,9 @@ namespace proc {
     std::string get_app_image(int app_id);
     std::string get_last_run_app_name();
     std::string get_running_app_uuid();
+    std::string get_running_app_name();
+    /** When the running app started, in seconds since the Unix epoch; 0 if none is running. */
+    std::int64_t get_running_app_since();
     boost::process::v1::environment get_env();
     void resume();
     void pause();
@@ -154,6 +157,7 @@ namespace proc {
     std::vector<ctx_t> _apps;
     ctx_t _app;
     std::chrono::steady_clock::time_point _app_launch_time;
+    std::chrono::system_clock::time_point _app_started_at;
 
     // If no command associated with _app_id, yet it's still running
     bool placebo {};

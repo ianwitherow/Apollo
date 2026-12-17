@@ -1,130 +1,82 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
   <%- header %>
+  <style>
+    .auth-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+    .auth-card { width: min(400px, 100%); }
+    .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <main role="main" style="max-width: 1200px; margin: 1em auto">
-    <div class="d-flex justify-content-center">
-      <div class="card p-2">
-        <header>
-          <h1 class="mb-0">
-            <img src="/images/logo-apollo-45.png" height="45" alt="">
-            {{ $t('welcome.greeting') }}
-          </h1>
-        </header>
-        <form @submit.prevent="login" class="mt-4">
-          <div class="mb-2">
-            <label for="usernameInput" class="form-label">{{ $t('_common.username') }}</label>
-            <input type="text" class="form-control" id="usernameInput" autocomplete="username"
-              v-model="passwordData.username" required autofocus/>
-          </div>
-          <div class="mb-2">
-            <label for="passwordInput" class="form-label">{{ $t('_common.password') }}</label>
-            <input type="password" class="form-control" id="passwordInput" autocomplete="password"
-              v-model="passwordData.password" required />
-          </div>
-          <div class="mb-3 form-check">
-            <label for="savePassword" class="form-check-label">{{ $t('login.save_password') }}</label>
-            <input type="checkbox" class="form-check-input" id="savePassword" v-model="savePassword"/>
-          </div>
-          <button type="submit" class="btn btn-primary w-100 mb-2" v-bind:disabled="loading">
-            {{ $t('welcome.login') }}
-          </button>
-          <div class="alert alert-danger" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
-          <div class="alert alert-success" v-if="success">
-            <b>{{ $t('_common.success') }}</b> {{ $t('welcome.login_success') }}
-          </div>
-        </form>
-      </div>
-    </div>
-  </main>
+<body>
+  <div id="app" v-cloak>
+    <main class="auth-page">
+      <form class="a-card auth-card" @submit.prevent="login">
+        <div class="auth-brand">
+          <svg width="32" height="32" viewBox="0 0 28 28" aria-hidden="true">
+            <circle cx="14" cy="14" r="12" fill="none" stroke="#5EEAD4" stroke-width="2" />
+            <path d="M9 18 L14 8 L19 18" fill="none" stroke="#5EEAD4" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+          <h1 class="a-h1" style="font-size: 26px">Sign in to Apollo</h1>
+        </div>
+        <div class="a-field">
+          <label for="user">Username</label>
+          <input id="user" class="a-input" v-model="username" autocomplete="username" required autofocus>
+        </div>
+        <div class="a-field">
+          <label for="pass">Password</label>
+          <input id="pass" class="a-input" type="password" v-model="password" autocomplete="current-password" required>
+        </div>
+        <button class="a-btn primary" :disabled="loading">{{ loading ? 'Signing in…' : 'Sign in' }}</button>
+        <div class="a-alert bad" v-if="error" role="alert">{{ error }}</div>
+        <p class="a-faint" style="margin: 0">On this PC, the <span class="a-mono">apollo</span> command works without the password. To turn the password off at home, run <span class="a-mono">apollo auth lan</span>.</p>
+      </form>
+    </main>
+  </div>
 </body>
 
 <script type="module">
-  import { createApp, ref, onMounted } from "vue"
-  import { loadAutoTheme } from './theme'
+  import { createApp } from 'vue'
   import { initApp } from './init'
+  import './shell/fork.css'
 
-  let app = createApp({
-    setup() {
-      loadAutoTheme()
-
-      const error = ref('');
-      const success = ref(false);
-      const loading = ref(false);
-      const savePassword = ref(false);
-
-      const data = {
-        error,
-        success,
-        loading,
-        savePassword,
-        passwordData: {
-          username: '',
-          password: ''
-        }
+  const app = createApp({
+    data() {
+      // Upstream kept the password in localStorage in plain text; clear anything it left behind.
+      localStorage.removeItem('login')
+      return {
+        username: '',
+        password: '',
+        loading: false,
+        error: '',
       }
-
-      const savedPasswordStr = localStorage.getItem('login')
-      if (savedPasswordStr) {
-        try {
-          const { username, password } = JSON.parse(savedPasswordStr);
-          savePassword.value = true;
-          data.passwordData = {
-            username,
-            password
-          }
-        } catch (e) {
-          console.error('Reading saved password failed!', e);
-        }
-      }
-
-      return data
     },
     methods: {
-      login() {
-        this.error = null;
-        this.loading = true;
-        if (!this.savePassword) {
-          localStorage.removeItem('login')
+      async login() {
+        this.error = ''
+        this.loading = true
+        try {
+          const r = await fetch('./api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: this.username, password: this.password }),
+          })
+          if (r.status === 401) throw new Error("That username and password don't match.")
+          if (!r.ok) throw new Error(`Apollo answered ${r.status}.`)
+          const url = new URL(location.href)
+          const redir = url.searchParams.get('redir')
+          location.href = (redir && redir.startsWith('.') ? redir : './') + url.hash
+        } catch (e) {
+          this.error = e.message === 'Failed to fetch' ? "Can't reach Apollo." : e.message
+        } finally {
+          this.loading = false
         }
-        fetch("./api/login", {
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          method: 'POST',
-          body: JSON.stringify(this.passwordData),
-        }).then((res) => {
-          this.loading = false;
-          if (res.status === 200) {
-            this.success = true;
-            if (this.savePassword) {
-              localStorage.setItem('login', JSON.stringify(this.passwordData));
-            }
-            const url = new URL(window.location);
-            const redirectUrl = url.searchParams.get('redir');
-            const hash = url.hash;
-            if (redirectUrl && redirectUrl.startsWith('.')) {
-              location.href = redirectUrl + hash;
-            } else {
-              location.href = './' + hash;
-            }
-          } else {
-            if (res.status === 401) {
-              throw new Error('Please check your username and password')
-            } else {
-              throw new Error(`Server returned ${res.status}`);
-            }
-          }
-        }).catch((e) => {
-          this.error = `Login failed: ${e.message}`;
-        });
       },
     },
-  });
+  })
 
-  initApp(app);
+  initApp(app)
 </script>
+</html>

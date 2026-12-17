@@ -55,6 +55,21 @@ namespace stream {
     void graceful_stop(session_t& session);
     void join(session_t &session);
     state_e state(session_t &session);
+
+    /** What the web UI shows about a stream. */
+    struct info_t {
+      std::string device_name;
+      std::string device_uuid;
+      int width;
+      int height;
+      double fps;
+      int video_format;  ///< 0 H.264, 1 HEVC, 2 AV1
+      bool ten_bit;
+      bool input_only;
+      state_e state;
+    };
+
+    info_t describe(session_t &session);
     inline bool send(session_t& session, const std::string_view &payload);
   }  // namespace session
 }  // namespace stream

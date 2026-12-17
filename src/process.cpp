@@ -25,6 +25,7 @@
 
 // local includes
 #include "config.h"
+#include "events.h"
 #include "crypto.h"
 #include "display_device.h"
 #include "file_handler.h"
@@ -360,7 +361,7 @@ namespace proc {
           }
 
           // Games open on the primary display, so make the virtual display primary for the stream.
-          if (config::video.virtual_display_primary) {
+          if (_app.virtual_display_primary.value_or(config::video.virtual_display_primary)) {
             auto previous = VDISPLAY::getPrimaryDisplay();
             if (VDISPLAY::setPrimaryDisplay(vdisplayName.c_str())) {
               this->previous_primary_display = previous;
@@ -551,6 +552,7 @@ namespace proc {
     }
 
     _app_launch_time = std::chrono::steady_clock::now();
+    _app_started_at = std::chrono::system_clock::now();
 
   #ifdef _WIN32
     auto resetHDRThread = std::thread([this, enable_hdr = launch_session->enable_hdr]{
@@ -614,6 +616,11 @@ namespace proc {
     system_tray::update_tray_playing(_app.name);
 #endif
 
+    if (launch_session->unique_id == http::unique_id || launch_session->device_name.empty()) {
+      events::note("start", "Started " + _app.name + " on this PC");  // from the web UI or the CLI
+    } else {
+      events::note("start", launch_session->device_name + " started " + _app.name);
+    }
     return 0;
   }
 
@@ -804,6 +811,9 @@ namespace proc {
     _pipe.reset();
 
     bool has_run = _app_id > 0;
+    if (has_run && !_app_name.empty()) {
+      events::note("stop", _app_name + " closed");
+    }
 
 #ifdef _WIN32
     // Revert HDR state
@@ -912,6 +922,17 @@ namespace proc {
 
   std::string proc_t::get_running_app_uuid() {
     return _app.uuid;
+  }
+
+  std::string proc_t::get_running_app_name() {
+    return _app.uuid.empty() ? std::string() : _app.name;
+  }
+
+  std::int64_t proc_t::get_running_app_since() {
+    if (_app.uuid.empty()) {
+      return 0;
+    }
+    return std::chrono::duration_cast<std::chrono::seconds>(_app_started_at.time_since_epoch()).count();
   }
 
   boost::process::environment proc_t::get_env() {
@@ -1431,6 +1452,9 @@ namespace proc {
           ctx.wait_all = app_node.value("wait-all", true);
           ctx.exit_timeout = std::chrono::seconds { app_node.value("exit-timeout", 5) };
           ctx.virtual_display = app_node.value("virtual-display", false);
+          if (auto it = app_node.find("virtual-display-primary"); it != app_node.end() && it->is_boolean()) {
+            ctx.virtual_display_primary = it->get<bool>();
+          }
           ctx.scale_factor = app_node.value("scale-factor", 100);
           ctx.use_app_identity = app_node.value("use-app-identity", false);
           ctx.per_client_app_identity = app_node.value("per-client-app-identity", false);

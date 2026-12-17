@@ -80,4 +80,25 @@ with a long settings form. Proposal, to agree before building:
   (launch/close), config, auth, logs -f, restart, doctor, service. Not yet: `apps add/edit/rm/cover`.
 - [ ] Install the fork in place of the stock Apollo (then remove the PowerShell primary-display
   prep command and the reconnect scheduled task, which the fork replaces)
-- [ ] Section 3 UI (design first)
+- [x] 3 Web UI overhaul, from the approved mockup: one sidebar shell on every page, dark teal look,
+  fonts bundled (works offline). Still separate pages (the server serves them by path), sharing
+  `shell/` (layout, API helper, toasts and confirm dialogs, permission presets).
+  - **Overview**: what's streaming to whom (resolution, fps, codec), disconnect / quit, inline PIN
+    pairing, Health (pairing servers answering, who's at the console / stuck in Remote Desktop,
+    virtual display driver, devices that can't play), Recently (in-memory events).
+  - **Devices**: Full / Play / View / Custom per device, saved on click; Custom opens the switches
+    plus per-device display and connect/disconnect commands; passphrase (OTP) pairing tucked away.
+  - **Apps**: cover grid, drag (or ◀ ▶) to reorder, side editor with variable chips, online art
+    search, per-app "make primary" (Yes / No / global), unsaved-changes guard, everything else under
+    More options.
+  - **Settings**: the existing option tabs, restyled, with a sticky Save / Save and restart.
+  - **Logs**: levels coloured, Warnings / Errors filters, find with highlight, follow, copy,
+    download; the fix-it actions below.
+  - **Password and sign-in**: choose lan / password, set or change the password.
+  - Server side: `/api/status`, `/api/apps/image`, `src/events.h`, per-app
+    `virtual-display-primary`, session details from `stream::session::describe`.
+  - Dropped: upstream's update check (it pointed at upstream releases), the theme toggle (dark
+    only), and "remember me" on the login page (it kept the password in localStorage in plain text).
+  - New pages are English only; the Settings tabs keep their translations.
+  - Tested on the test instance at 1440 px and 390 px with headless Edge, plus fake devices and a
+    fake stream through intercepted API calls. Not yet seen during a real stream.

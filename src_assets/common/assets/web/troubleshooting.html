@@ -1,301 +1,248 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="dark">
 
 <head>
-      <%- header %>
-      <style>
-        .troubleshooting-logs {
-          white-space: pre;
-          font-family: monospace;
-          overflow: auto;
-          max-height: 500px;
-          min-height: 500px;
-          font-size: 16px;
-          position: relative;
-        }
-
-        .copy-icon {
-          position: absolute;
-          top: 8px;
-          right: 8px;
-          padding: 8px;
-          cursor: pointer;
-          color: rgba(0, 0, 0, 1);
-          appearance: none;
-          border: none;
-          background: none;
-        }
-
-        .copy-icon:hover {
-          color: rgba(0, 0, 0, 0.75);
-        }
-
-        .copy-icon:active {
-          color: rgba(0, 0, 0, 1);
-        }
-      </style>
+  <%- header %>
+  <style>
+    .log-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .log-tools .a-input { width: 280px; max-width: 100%; }
+    .log {
+      background: #0A0D10; border: 1px solid var(--line); border-radius: 16px;
+      font: 12.5px/1.55 var(--font-mono); padding: 14px 0; margin: 0;
+      height: 62vh; min-height: 320px; overflow: auto;
+    }
+    .log-line { display: flex; gap: 12px; padding: 1px 18px; white-space: pre-wrap; word-break: break-word; }
+    .log-line:hover { background: #12171C; }
+    .log-time { color: #6B7684; flex: none; }
+    .log-level { flex: none; width: 58px; }
+    .lv-Verbose, .lv-Debug { color: #6B7684; }
+    .lv-Info { color: var(--muted); }
+    .lv-Warning { color: var(--warn); }
+    .lv-Error, .lv-Fatal { color: var(--danger); }
+    .log-text { color: var(--text-2); min-width: 0; }
+    .log-line.lv-row-Warning .log-text { color: #FDE68A; }
+    .log-line.lv-row-Error .log-text, .log-line.lv-row-Fatal .log-text { color: var(--danger); }
+    mark { background: rgba(45, 212, 191, .3); color: inherit; border-radius: 2px; padding: 0; }
+    .fixes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .fixes .a-card { gap: 10px; }
+    .fixes p { margin: 0; color: var(--muted); font-size: 14px; flex: 1; white-space: pre-line; }
+  </style>
 </head>
 
-<body id="app" v-cloak>
-  <Navbar></Navbar>
-  <div class="container">
-    <h1 class="my-4">{{ $t('troubleshooting.troubleshooting') }}</h1>
-    <!-- Force Close App -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="close_apps">{{ $t('troubleshooting.force_close') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.force_close_desc') }}</p>
-        <div class="alert alert-success" v-if="closeAppStatus === true">
-          {{ $t('troubleshooting.force_close_success') }}
-        </div>
-        <div class="alert alert-danger" v-if="closeAppStatus === false">
-          {{ $t('troubleshooting.force_close_error') }}
-        </div>
+<body>
+  <div id="app" v-cloak>
+    <app-shell page="logs">
+      <header class="a-page-head">
         <div>
-          <button class="btn btn-warning" :disabled="closeAppPressed" @click="closeApp">
-            {{ $t('troubleshooting.force_close') }}
-          </button>
+          <h1 class="a-h1">Logs</h1>
+          <p class="a-sub">What Apollo has done since it last started<template v-if="entries.length">: {{ entries.length }} entries</template>.</p>
+        </div>
+      </header>
+
+      <div class="log-tools">
+        <input class="a-input" v-model="filter" placeholder="Find in the log" aria-label="Find in the log">
+        <div class="a-seg" role="radiogroup" aria-label="Show">
+          <button v-for="l in levels" :key="l.id" type="button" role="radio" :aria-checked="String(level === l.id)" @click="level = l.id">{{ l.label }}<template v-if="l.count"> ({{ counts[l.id] }})</template></button>
+        </div>
+        <label class="a-check" style="align-items: center"><input type="checkbox" v-model="follow" style="margin: 0"> Follow</label>
+        <span style="flex: 1"></span>
+        <button type="button" class="a-btn small" @click="copy">Copy</button>
+        <button type="button" class="a-btn small" @click="download">Download</button>
+      </div>
+
+      <div class="log" ref="log" @scroll="onScroll" role="log" aria-label="Apollo log">
+        <div v-if="loading" class="log-line"><span class="log-text">Loading…</span></div>
+        <div v-else-if="!shown.length" class="log-line"><span class="log-text">Nothing matches.</span></div>
+        <div v-if="hiddenCount" class="log-line"><span class="log-text a-faint">{{ hiddenCount }} earlier entries not shown. Narrow it down with Find.</span></div>
+        <div v-for="(e, i) in shown" :key="e.i" class="log-line" :class="'lv-row-' + e.level">
+          <span class="log-time">{{ e.time }}</span>
+          <span class="log-level" :class="'lv-' + e.level">{{ e.level }}</span>
+          <span class="log-text" v-html="highlight(e.text)"></span>
         </div>
       </div>
-    </div>
-    <!-- Restart Apollo -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="restart">{{ $t('troubleshooting.restart_apollo') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.restart_apollo_desc') }}</p>
-        <div class="alert alert-success" v-if="serverRestarting">
-          {{ $t('troubleshooting.restart_apollo_success') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="serverQuitting || serverRestarting" @click="restart">
-            {{ $t('troubleshooting.restart_apollo') }}
-          </button>
-        </div>
-      </div>
-    </div>
-    <!-- Quit Apollo -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="quit">{{ $t('troubleshooting.quit_apollo') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.quit_apollo_desc') }}</p>
-        <div class="alert alert-success" v-if="serverQuit">
-          {{ $t('troubleshooting.quit_apollo_success') }}
-        </div>
-        <div class="alert alert-success" v-if="serverQuitting">
-          {{ $t('troubleshooting.quit_apollo_success_ongoing') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="serverQuitting || serverRestarting" @click="quit">
-            {{ $t('troubleshooting.quit_apollo') }}
-          </button>
-        </div>
-      </div>
-    </div>
-    <!-- Reset persistent display device settings -->
-    <div class="card p-2 my-4" v-if="platform === 'windows'">
-      <div class="card-body">
-        <h2 id="dd_reset">{{ $t('troubleshooting.dd_reset') }}</h2>
-        <br>
-        <p style="white-space: pre-line">{{ $t('troubleshooting.dd_reset_desc') }}</p>
-        <div class="alert alert-success" v-if="ddResetStatus === true">
-          {{ $t('troubleshooting.dd_reset_success') }}
-        </div>
-        <div class="alert alert-danger" v-if="ddResetStatus === false">
-          {{ $t('troubleshooting.dd_reset_error') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="ddResetPressed" @click="ddResetPersistence">
-            {{ $t('troubleshooting.dd_reset') }}
-          </button>
-        </div>
-      </div>
-    </div>
-    <!-- Logs -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="logs">{{ $t('troubleshooting.logs') }}</h2>
-        <br>
-        <div class="d-flex justify-content-between align-items-baseline py-2">
-          <p>{{ $t('troubleshooting.logs_desc') }}</p>
-          <input type="text" class="form-control" v-model="logFilter" :placeholder="$t('troubleshooting.logs_find')" style="width: 300px">
-        </div>
-        <div>
-          <div class="troubleshooting-logs">
-            <button class="copy-icon"><i class="fas fa-copy " @click="copyLogs"></i></button>{{actualLogs}}
+
+      <section aria-labelledby="fix-h" style="display: flex; flex-direction: column; gap: 14px">
+        <h2 id="fix-h" class="a-h2">Fix things</h2>
+        <div class="fixes">
+          <div class="a-card">
+            <strong>Quit the running app</strong>
+            <p>For when a game hangs or Moonlight says something is still running.</p>
+            <div><button type="button" class="a-btn" @click="closeApp" :disabled="busy">Quit the app</button></div>
+          </div>
+          <div class="a-card">
+            <strong>Restart Apollo</strong>
+            <p>Drops any stream. Fixes most stuck pairing and launch problems.</p>
+            <div><button type="button" class="a-btn" @click="restart" :disabled="busy">Restart</button></div>
+          </div>
+          <div class="a-card" v-if="platform === 'windows'">
+            <strong>Forget saved display changes</strong>
+            <p>If your monitors stay at the stream's resolution, or the layout is wrong after a stream, this puts back the original settings Apollo saved.</p>
+            <div><button type="button" class="a-btn" @click="ddReset" :disabled="busy">Reset display settings</button></div>
+          </div>
+          <div class="a-card">
+            <strong>Quit Apollo</strong>
+            <p>Stops streaming until Apollo is started again{{ platform === 'windows' ? ' (the service may start it again)' : '' }}.</p>
+            <div><button type="button" class="a-btn ghost-danger" @click="quit" :disabled="busy">Quit Apollo</button></div>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+    </app-shell>
   </div>
+</body>
 
-  <script type="module">
-    import { createApp } from 'vue'
-    import { initApp } from './init'
-    import Navbar from './Navbar.vue'
+<script type="module">
+  import { createApp } from 'vue'
+  import { initApp } from './init'
+  import AppShell from './shell/AppShell.vue'
+  import { api, status, restartAndReload } from './shell/api.js'
+  import { toast, toastError, ask } from './shell/ui.js'
 
-    const app = createApp({
-      components: {
-        Navbar
+  const LIMIT = 3000
+  const RANK = { Verbose: 0, Debug: 1, Info: 2, Warning: 3, Error: 4, Fatal: 5 }
+  const escape = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+  function parse(text) {
+    const out = []
+    const head = /^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\.\d{3}\]: (\w+): ?(.*)$/
+    let i = 0
+    for (const line of text.split(/\r?\n/)) {
+      const m = head.exec(line)
+      if (m) out.push({ i: i++, date: m[1], time: m[2], level: m[3], text: m[4] })
+      else if (out.length && line.length) out[out.length - 1].text += '\n' + line
+      else if (line.length) out.push({ i: i++, date: '', time: '', level: 'Info', text: line })
+    }
+    return out
+  }
+
+  const app = createApp({
+    components: { AppShell },
+    data() {
+      return {
+        raw: '',
+        entries: [],
+        loading: true,
+        filter: '',
+        level: 'all',
+        levels: [
+          { id: 'all', label: 'All' },
+          { id: 'warn', label: 'Warnings', count: true },
+          { id: 'error', label: 'Errors', count: true },
+        ],
+        follow: true,
+        busy: false,
+        platform: '',
+      }
+    },
+    computed: {
+      counts() {
+        let warn = 0, error = 0
+        for (const e of this.entries) {
+          const r = RANK[e.level] ?? 2
+          if (r >= 3) warn++
+          if (r >= 4) error++
+        }
+        return { warn, error }
       },
-      inject: ['i18n'],
-      data() {
-        return {
-          clients: [],
-          closeAppPressed: false,
-          closeAppStatus: null,
-          ddResetPressed: false,
-          ddResetStatus: null,
-          logs: 'Loading...',
-          logFilter: null,
-          logInterval: null,
-          serverRestarting: false,
-          serverQuitting: false,
-          serverQuit: false,
-          platform: "",
-        };
+      matching() {
+        const min = this.level === 'error' ? 4 : this.level === 'warn' ? 3 : 0
+        const f = this.filter.trim().toLowerCase()
+        return this.entries.filter(e => (RANK[e.level] ?? 2) >= min && (!f || e.text.toLowerCase().includes(f)))
       },
-      computed: {
-        actualLogs() {
-          if (!this.logFilter) return this.logs;
-          let lines = this.logs.split("\n");
-          lines = lines.filter(x => x.indexOf(this.logFilter) !== -1);
-          return lines.join("\n");
+      shown() { return this.matching.slice(-LIMIT) },
+      hiddenCount() { return Math.max(0, this.matching.length - LIMIT) },
+    },
+    watch: {
+      shown() { if (this.follow) this.$nextTick(this.toBottom) },
+      follow(on) { if (on) this.toBottom() },
+    },
+    created() {
+      this.refresh()
+      setInterval(() => { if (this.follow && document.visibilityState === 'visible') this.refresh() }, 2000)
+      api.get('./api/config').then(c => { this.platform = c.platform }).catch(() => {})
+    },
+    methods: {
+      async refresh() {
+        try {
+          const r = await fetch('./api/logs', { credentials: 'include' })
+          const type = r.headers.get('Content-Type') || ''
+          const charset = (type.match(/charset=([^;]+)/i) || [])[1] || 'utf-8'
+          const text = new TextDecoder(charset.trim()).decode(await r.arrayBuffer())
+          if (text !== this.raw) {
+            this.raw = text
+            this.entries = parse(text)
+          }
+        } catch (e) {
+          /* Apollo may be restarting */
+        } finally {
+          this.loading = false
         }
       },
-      created() {
-        fetch("/api/config")
-          .then((r) => r.json())
-          .then((r) => {
-            this.platform = r.platform;
-          });
-
-        this.logInterval = setInterval(() => {
-          this.refreshLogs();
-        }, 5000);
-        this.refreshLogs();
+      highlight(text) {
+        const safe = escape(text)
+        const f = this.filter.trim()
+        if (!f) return safe
+        const needle = escape(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return safe.replace(new RegExp(needle, 'gi'), (m) => `<mark>${m}</mark>`)
       },
-      beforeDestroy() {
-        clearInterval(this.logInterval);
+      toBottom() {
+        const el = this.$refs.log
+        if (el) el.scrollTop = el.scrollHeight
       },
-      methods: {
-        refreshLogs() {
-          fetch("./api/logs", {
-            credentials: 'include'
-          })
-            .then(response => {
-              // Retrieve the Content-Type header
-              const contentType = response.headers.get("Content-Type") || "";
-              // Attempt to extract charset from the header
-              const charsetMatch = contentType.match(/charset=([^;]+)/i);
-              const charset = charsetMatch ? charsetMatch[1].trim() : "utf-8";
-
-              // Read response as an ArrayBuffer and decode it with the correct charset
-              return response.arrayBuffer().then(buffer => {
-                const decoder = new TextDecoder(charset);
-                return decoder.decode(buffer);
-              });
-            })
-            .then(text => {
-              this.logs = text;
-            })
-            .catch(error => console.error("Error fetching logs:", error));
-        },
-        closeApp() {
-          this.closeAppPressed = true;
-          fetch("./api/apps/close", {
-            credentials: 'include',
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            }
-          })
-            .then((r) => r.json())
-            .then((r) => {
-              this.closeAppPressed = false;
-              this.closeAppStatus = r.status;
-              setTimeout(() => {
-                this.closeAppStatus = null;
-              }, 5000);
-            });
-        },
-        copyLogs() {
-          navigator.clipboard.writeText(this.actualLogs);
-        },
-        restart() {
-          this.serverRestarting = true;
-          setTimeout(() => {
-            this.serverRestarting = false;
-          }, 5000);
-          fetch("./api/restart", {
-            credentials: 'include',
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            }
-          })
-          .then((resp) => {
-            if (resp.status !== 200) {
-              setTimeout(() => {
-                location.reload();
-              }, 1000);
-              return;
-            }
-          })
-          .catch((e) => {
-            this.serverRestarting = false
-            console.error(e);
-            setTimeout(() => {
-              location.reload();
-            }, 1000);
-            return;
-          });
-        },
-        quit() {
-          if (window.confirm(this.i18n.t('troubleshooting.quit_apollo_confirm'))) {
-            this.serverQuitting = true;
-            fetch("./api/quit", {
-              credentials: 'include',
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json'
-              }
-            })
-            .then(() => {
-              this.serverQuitting = false;
-              this.serverQuit = false;
-              alert("Exit failed!");
-            })
-            .catch(() => {
-              this.serverQuitting = false;
-              this.serverQuit = true;
-            });
-          }
-        },
-        ddResetPersistence() {
-          this.ddResetPressed = true;
-          fetch("/api/reset-display-device-persistence", {
-            credentials: 'include',
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            }
-          })
-            .then((r) => r.json())
-            .then((r) => {
-              this.ddResetPressed = false;
-              this.ddResetStatus = r.status;
-              setTimeout(() => {
-                this.ddResetStatus = null;
-              }, 5000);
-            });
-        },
+      onScroll() {
+        const el = this.$refs.log
+        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        if (!atBottom && this.follow) this.follow = false
       },
-    });
+      plain() {
+        return this.matching.map(e => (e.time ? `[${e.date} ${e.time}] ${e.level}: ` : '') + e.text).join('\n')
+      },
+      async copy() {
+        try {
+          await navigator.clipboard.writeText(this.plain())
+          toast(`Copied ${this.matching.length} entries`)
+        } catch (e) { toastError(new Error("Couldn't copy. Use Download instead.")) }
+      },
+      download() {
+        const blob = new Blob([this.raw], { type: 'text/plain' })
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob)
+        a.download = `apollo-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.log`
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      },
+      async closeApp() {
+        this.busy = true
+        try {
+          await api.post('./api/apps/close')
+          toast('Closed the running app')
+        } catch (e) { toastError(e) } finally { this.busy = false }
+      },
+      async restart() {
+        if (!await ask({ title: 'Restart Apollo?', body: 'Streams in progress will drop. This page reloads when Apollo is back.', confirm: 'Restart' })) return
+        this.busy = true
+        toast('Restarting…', 'ok', 0)
+        restartAndReload()
+      },
+      async ddReset() {
+        this.busy = true
+        try {
+          await api.post('./api/reset-display-device-persistence')
+          toast('Display settings reset')
+        } catch (e) { toastError(e) } finally { this.busy = false }
+      },
+      async quit() {
+        if (!await ask({ title: 'Quit Apollo?', body: "Nothing can stream until it's started again.", confirm: 'Quit Apollo', danger: true })) return
+        this.busy = true
+        try {
+          await api.post('./api/quit')
+          toastError(new Error("Apollo didn't quit."))
+        } catch (e) {
+          toast('Apollo has quit. This page stops working until it starts again.', 'ok', 0)
+        } finally { this.busy = false }
+      },
+    },
+  })
 
-    initApp(app);
-  </script>
-
-</body>
+  initApp(app)
+</script>
+</html>
