@@ -189,6 +189,10 @@ namespace config {
     std::string file_state;
 
     std::string external_ip;
+
+    // Permissions for newly paired clients after the first: full|play|view
+    // (play = list, view, launch and all inputs; view = upstream's list + view only)
+    std::string new_client_perm;
   };
 
   struct input_t {
@@ -288,6 +292,10 @@ namespace config {
     std::vector<prep_cmd_t> prep_cmds;
     std::vector<prep_cmd_t> state_cmds;
     std::vector<server_cmd_t> server_cmds;
+
+    // Web UI login: password (default) | lan (no login from this PC or the LAN; the internet always needs it).
+    // Empty means password. origin_web_ui_allowed still decides who may connect at all.
+    std::string web_ui_auth;
   };
 
   extern video_t video;

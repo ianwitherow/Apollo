@@ -168,17 +168,54 @@ namespace confighttp {
   }
 
   /**
+   * @brief Compare two strings in time that depends only on their lengths.
+   */
+  static bool constant_time_equals(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    }
+    return diff == 0;
+  }
+
+  /**
+   * @brief Whether this request may skip the login: the local API token (from this PC only), or
+   * `web_ui_auth` = lan for a request from this PC or the LAN. A request from the internet always
+   * needs the password. Call after checkIPOrigin(): origin_web_ui_allowed still decides who may
+   * connect at all.
+   */
+  bool auth_bypassed(req_https_t request) {
+    auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
+    auto ip_type = net::from_address(address);
+
+    if (ip_type == net::PC && !http::api_token.empty()) {
+      auto auth = request->header.find("authorization");
+      if (auth != request->header.end() && constant_time_equals(auth->second, "Bearer " + http::api_token)) {
+        return true;
+      }
+    }
+
+    return config::sunshine.web_ui_auth == "lan" && ip_type <= net::LAN;
+  }
+
+  /**
    * @brief Authenticate the request.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
    * @param needsRedirect Whether to redirect on failure.
    * @return True if authenticated, false otherwise.
    *
-   * This function uses session cookies (if set) and ensures they have not expired.
+   * Passes without a login when auth_bypassed() allows it; otherwise uses session cookies (if set)
+   * and ensures they have not expired.
    */
   bool authenticate(resp_https_t response, req_https_t request, bool needsRedirect = false) {
     if (!checkIPOrigin(response, request))
       return false;
+    if (auth_bypassed(request))
+      return true;
     // If credentials not set, redirect to welcome.
     if (config::sunshine.username.empty()) {
       send_redirect(response, request, "/welcome");
@@ -420,6 +457,11 @@ namespace confighttp {
       return;
     }
 
+    if (auth_bypassed(request)) {
+      send_redirect(response, request, "/");
+      return;
+    }
+
     if (config::sunshine.username.empty()) {
       send_redirect(response, request, "/welcome");
       return;
@@ -441,7 +483,7 @@ namespace confighttp {
   void getWelcomePage(resp_https_t response, req_https_t request) {
     print_req(request);
 
-    if (!config::sunshine.username.empty()) {
+    if (!config::sunshine.username.empty() || auth_bypassed(request)) {
       send_redirect(response, request, "/");
       return;
     }
@@ -1223,6 +1265,80 @@ namespace confighttp {
   }
 
   /**
+   * @brief Get the web UI login mode.
+   * Readable without logging in (from an allowed origin) so the welcome and login pages can adapt.
+   *
+   * @api_examples{/api/auth-mode| GET| null}
+   */
+  void getAuthMode(resp_https_t response, req_https_t request) {
+    if (!checkIPOrigin(response, request)) {
+      return;
+    }
+    nlohmann::json output_tree;
+    const auto &mode = config::sunshine.web_ui_auth;
+    output_tree["mode"] = mode.empty() ? "password" : mode;
+    output_tree["has_password"] = !config::sunshine.username.empty();
+    output_tree["logged_in_without_password"] = auth_bypassed(request);
+    send_response(response, output_tree);
+  }
+
+  /**
+   * @brief Set the web UI login mode (password | lan) and save it to the config file.
+   * Allowed when logged in, or on first run before any password exists (the welcome page's
+   * "don't use a password" choice).
+   *
+   * @api_examples{/api/auth-mode| POST| {"mode":"lan"}}
+   */
+  void saveAuthMode(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json")) {
+      return;
+    }
+    if (config::sunshine.username.empty()) {
+      if (!checkIPOrigin(response, request)) {
+        return;
+      }
+    } else if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      auto input_tree = nlohmann::json::parse(ss.str());
+      std::string mode = input_tree.value("mode", "");
+      if (mode != "password" && mode != "lan") {
+        bad_request(response, request, "mode must be password or lan");
+        return;
+      }
+
+      // Set the one key, keeping the rest of the config file.
+      auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
+      vars["web_ui_auth"] = mode;
+      std::map<std::string, std::string> sorted(vars.begin(), vars.end());
+      std::stringstream config_stream;
+      for (const auto &[k, v] : sorted) {
+        config_stream << k << " = " << v << std::endl;
+      }
+      if (file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str())) {
+        bad_request(response, request, "couldn't write the config file");
+        return;
+      }
+
+      config::sunshine.web_ui_auth = mode;
+      BOOST_LOG(info) << "Web UI login mode set to "sv << mode;
+
+      nlohmann::json output_tree;
+      output_tree["status"] = true;
+      output_tree["mode"] = mode;
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "SaveAuthMode: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
    * @brief Get a one-time password (OTP).
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -1547,6 +1663,8 @@ namespace confighttp {
     server.resource["^/api/quit$"]["POST"] = quit;
     server.resource["^/api/reset-display-device-persistence$"]["POST"] = resetDisplayDevicePersistence;
     server.resource["^/api/password$"]["POST"] = savePassword;
+    server.resource["^/api/auth-mode$"]["GET"] = getAuthMode;
+    server.resource["^/api/auth-mode$"]["POST"] = saveAuthMode;
     server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
     server.resource["^/api/clients/list$"]["GET"] = getClients;
     server.resource["^/api/clients/update$"]["POST"] = updateClient;

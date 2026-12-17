@@ -625,12 +625,14 @@ namespace nvhttp {
       }
       named_cert_p->cert = std::move(client.cert);
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-      // If the device is the first one paired with the server, assign full permission.
+      // The first device paired with the server gets full permission; later ones get the
+      // `new_client_perm` preset (play by default: launch and all inputs).
       if (client_root.named_devices.empty()) {
         named_cert_p->perm = PERM::_all;
       } else {
-        named_cert_p->perm = PERM::_default;
+        named_cert_p->perm = crypto::perm_from_preset(config::nvhttp.new_client_perm);
       }
+      BOOST_LOG(info) << "Paired [" << named_cert_p->name << "] with permissions 0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec;
 
       named_cert_p->enable_legacy_ordering = true;
       named_cert_p->allow_client_commands = true;
@@ -925,7 +927,7 @@ namespace nvhttp {
           }
         }
       } else {
-        BOOST_LOG(debug) << "Permission Get ServerCommand denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+        BOOST_LOG(warning) << "Permission Get ServerCommand denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
       }
 
       tree.put("root.Permission", std::to_string((uint32_t)named_cert_p->perm));
@@ -1131,7 +1133,7 @@ namespace nvhttp {
         apps.push_back(std::make_pair("App", std::move(app_node)));
       }
     } else {
-      BOOST_LOG(debug) << "Permission ListApp denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission ListApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       pt::ptree app_node;
 
@@ -1185,7 +1187,7 @@ namespace nvhttp {
     }
 
     if (!(named_cert_p->perm & perm)) {
-      BOOST_LOG(debug) << "Permission LaunchApp denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission LaunchApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1359,7 +1361,7 @@ namespace nvhttp {
 
     auto named_cert_p = get_verified_cert(request);
     if (!(named_cert_p->perm & PERM::_allow_view)) {
-      BOOST_LOG(debug) << "Permission ViewApp denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission ViewApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1470,7 +1472,7 @@ namespace nvhttp {
 
     auto named_cert_p = get_verified_cert(request);
     if (!(named_cert_p->perm & PERM::launch)) {
-      BOOST_LOG(debug) << "Permission CancelApp denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission CancelApp denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       tree.put("root.resume", 0);
       tree.put("root.<xmlattr>.status_code", 403);
@@ -1503,7 +1505,7 @@ namespace nvhttp {
     auto named_cert_p = get_verified_cert(request);
 
     if (!(named_cert_p->perm & PERM::_all_actions)) {
-      BOOST_LOG(debug) << "Permission Get AppAsset denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission Get AppAsset denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       fg.disable();
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
@@ -1532,7 +1534,7 @@ namespace nvhttp {
       !(named_cert_p->perm & PERM::_allow_view)
       || !(named_cert_p->perm & PERM::clipboard_read)
     ) {
-      BOOST_LOG(debug) << "Permission Read Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission Read Clipboard denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;
@@ -1580,7 +1582,7 @@ namespace nvhttp {
       !(named_cert_p->perm & PERM::_allow_view)
       || !(named_cert_p->perm & PERM::clipboard_set)
     ) {
-      BOOST_LOG(debug) << "Permission Write Clipboard denied for [" << named_cert_p->name << "] (" << (uint32_t)named_cert_p->perm << ")";
+      BOOST_LOG(warning) << "Permission Write Clipboard denied for [" << named_cert_p->name << "] (0x" << std::hex << (uint32_t)named_cert_p->perm << std::dec << "): grant it on the device in the web UI (Clients) or with new_client_perm";
 
       response->write(SimpleWeb::StatusCode::client_error_unauthorized);
       response->close_connection_after_response = true;

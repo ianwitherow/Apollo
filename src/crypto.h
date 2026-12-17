@@ -9,6 +9,7 @@
 
 // lib includes
 #include <list>
+#include <string_view>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
@@ -68,7 +69,8 @@ namespace crypto {
     _allow_view      = view | launch,    // If no view permission is granted, disconnect the device upon permission update
     _all_actions     = list | view | launch,
 
-    _default         = view | list,      // Default permissions for new clients
+    _default         = view | list,      // Upstream's default for new clients ("view" preset)
+    _play            = _all_actions | _all_inputs, // List, view, launch and every input: enough to play
     _no              = 0,                // No permissions are granted
     _all             = _all_inputs | _all_opeiations | _all_actions, // All current permissions
   };
@@ -76,6 +78,26 @@ namespace crypto {
   inline constexpr PERM
   operator&(PERM x, PERM y) {
     return static_cast<PERM>(static_cast<uint32_t>(x) & static_cast<uint32_t>(y));
+  }
+
+  inline constexpr PERM
+  operator|(PERM x, PERM y) {
+    return static_cast<PERM>(static_cast<uint32_t>(x) | static_cast<uint32_t>(y));
+  }
+
+  /**
+   * @brief The permissions a newly paired client (other than the first) gets, from `new_client_perm`.
+   * @param preset "full", "play" or "view".
+   */
+  inline constexpr PERM
+  perm_from_preset(std::string_view preset) {
+    if (preset == "full") {
+      return PERM::_all;
+    }
+    if (preset == "view") {
+      return PERM::_default;
+    }
+    return PERM::_play;
   }
 
   inline constexpr bool

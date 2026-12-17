@@ -307,7 +307,7 @@
     "install_steam_audio_drivers": "Install Steam Audio Drivers",
     "install_steam_audio_drivers_desc": "If Steam is installed, this will automatically install the Steam Streaming Speakers driver to support 5.1/7.1 surround sound and muting host audio.",
     "isolated_virtual_display_option": "Move the Virtual Display to the bottom right-most corner of the display layout",
-    "isolated_virtual_display_option_desc": "This makes the display isolated from all other display and contains mouse movements to the virtual screen. This reorganizes the displays such that the all other displays are to the left of the virtual display.",	
+    "isolated_virtual_display_option_desc": "This makes the display isolated from all other display and contains mouse movements to the virtual screen. This reorganizes the displays such that the all other displays are to the left of the virtual display.",
     "keep_sink_default": "Keep virtual sink as default",
     "keep_sink_default_desc": "Whether to force selected virtual sink as default (effective when host audio output is disabled).",
     "key_repeat_delay": "Key Repeat Delay",
@@ -384,6 +384,11 @@
     "origin_web_ui_allowed_lan": "Only those in LAN may access Web UI",
     "origin_web_ui_allowed_pc": "Only localhost may access Web UI",
     "origin_web_ui_allowed_wan": "Anyone may access Web UI",
+    "new_client_perm": "Permissions for newly paired devices",
+    "new_client_perm_desc": "What a device can do right after pairing (the first device paired always gets full access). You can still change each device on the Clients page.",
+    "new_client_perm_full": "Full: everything, including clipboard, files and server commands",
+    "new_client_perm_play": "Play: list and launch apps, view streams, and all input (recommended)",
+    "new_client_perm_view": "View only: list apps and watch streams (upstream Apollo's default)",
     "output_name_desc_unix": "During Apollo startup, you should see the list of detected displays. Note: You need to use the id value inside the parenthesis. Below is an example; the actual output can be found in the Troubleshooting tab.",
     "output_name_desc_windows": "Manually specify a display device id to use for capture. If unset, the primary display is captured. Note: If you specified a GPU above, this display must be connected to that GPU. During Apollo startup, you should see the list of detected displays. Below is an example; the actual output can be found in the Troubleshooting tab.",
     "output_name_unix": "Display number",
@@ -594,6 +599,9 @@
     "greeting": "Welcome to Apollo!",
     "login": "Login",
     "welcome_success": "This page will reload soon, your browser will ask you for the new credentials",
-    "login_success": "This page will reload soon."
+    "login_success": "This page will reload soon.",
+    "or": "or",
+    "no_password": "Don't use a password",
+    "no_password_desc": "Anyone on this PC or your home network can open this page without logging in. Connections from the internet still need a password. You can set one later."
   }
 }

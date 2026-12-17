@@ -32,4 +32,12 @@ namespace http {
   extern uuid_util::uuid_t uuid;
   extern net::net_e origin_web_ui_allowed;
 
+  /**
+   * @brief Token for local tools (the apollo CLI). Accepted by the web API as
+   * `Authorization: Bearer <token>`, from this PC only. Stored in `api_token` next to the config
+   * file and created on first start.
+   */
+  extern std::string api_token;
+  std::string api_token_path();
+
 }  // namespace http

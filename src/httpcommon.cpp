@@ -10,6 +10,7 @@
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -43,6 +44,32 @@ namespace http {
   std::string unique_id;
   uuid_util::uuid_t uuid;
   net::net_e origin_web_ui_allowed;
+  std::string api_token;
+
+  std::string api_token_path() {
+    return (fs::path(config::sunshine.config_file).parent_path() / "api_token").string();
+  }
+
+  /**
+   * @brief Load the local API token, creating it if missing or too short.
+   */
+  static void load_api_token() {
+    const auto path = api_token_path();
+    std::string token;
+    if (fs::exists(path)) {
+      token = file_handler::read_file(path.c_str());
+      boost::algorithm::trim(token);
+    }
+    if (token.size() < 32) {
+      token = crypto::rand_alphabet(48);
+      if (file_handler::write_file(path.c_str(), token)) {
+        BOOST_LOG(warning) << "Couldn't write the API token to "sv << path << ": the CLI won't be able to connect"sv;
+      } else {
+        BOOST_LOG(info) << "Created the local API token: "sv << path;
+      }
+    }
+    api_token = std::move(token);
+  }
 
   int init() {
     bool clean_slate = config::sunshine.flags[config::flag::FRESH_STATE];
@@ -65,6 +92,7 @@ namespace http {
     } else if (reload_user_creds(config::sunshine.credentials_file)) {
       return -1;
     }
+    load_api_token();
     return 0;
   }
 

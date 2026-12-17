@@ -547,6 +547,7 @@ namespace config {
     platf::get_host_name(),  // sunshine_name,
     "sunshine_state.json"s,  // file_state
     {},  // external_ip
+    "play"s,  // new_client_perm
   };
 
   input_t input {
@@ -1233,6 +1234,8 @@ namespace config {
     bool_f(vars, "auto_capture_sink", audio.auto_capture);
 
     string_restricted_f(vars, "origin_web_ui_allowed", nvhttp.origin_web_ui_allowed, {"pc"sv, "lan"sv, "wan"sv});
+    string_restricted_f(vars, "new_client_perm", nvhttp.new_client_perm, {"full"sv, "play"sv, "view"sv});
+    string_restricted_f(vars, "web_ui_auth", sunshine.web_ui_auth, {"password"sv, "lan"sv});
 
     int to = -1;
     int_between_f(vars, "ping_timeout", to, {-1, std::numeric_limits<int>::max()});

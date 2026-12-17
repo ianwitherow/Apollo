@@ -38,6 +38,11 @@
           <button type="submit" class="btn btn-primary w-100 mb-2" v-bind:disabled="loading">
             {{ $t('welcome.login') }}
           </button>
+          <div class="text-center text-body-secondary my-2">{{ $t('welcome.or') }}</div>
+          <button type="button" class="btn btn-outline-secondary w-100 mb-1" v-bind:disabled="loading" @click="skipPassword">
+            {{ $t('welcome.no_password') }}
+          </button>
+          <div class="form-text mb-2">{{ $t('welcome.no_password_desc') }}</div>
           <div class="alert alert-danger" v-if="error"><b>{{ $t('_common.error') }}</b> {{error}}</div>
           <div class="alert alert-success" v-if="success">
             <b>{{ $t('_common.success') }}</b> {{ $t('welcome.welcome_success') }}
@@ -73,6 +78,26 @@
       };
     },
     methods: {
+      skipPassword() {
+        this.error = null;
+        this.loading = true;
+        fetch("./api/auth-mode", {
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+          body: JSON.stringify({ mode: "lan" }),
+        }).then(async (r) => {
+          this.loading = false;
+          if (r.status === 200) {
+            document.location.href = "./";
+          } else {
+            const rj = await r.json().catch(() => ({}));
+            this.error = rj.error || "Couldn't turn off the password";
+          }
+        }).catch(() => {
+          this.loading = false;
+          this.error = "Couldn't reach Apollo";
+        });
+      },
       save() {
         if (this.passwordData.newPassword !== this.passwordData.confirmNewPassword) {
           this.error = "Password mismatch";
