@@ -20,6 +20,14 @@
 #include <Simple-Web-Server/server_http.hpp>
 #include <Simple-Web-Server/server_https.hpp>
 
+#ifdef _WIN32
+  // after Boost.Asio, which must see winsock2.h first
+  #include <winsock2.h>
+  #include <windows.h>
+  #include <aclapi.h>
+  #include <sddl.h>
+#endif
+
 // local includes
 #include "config.h"
 #include "crypto.h"
@@ -68,6 +76,23 @@ namespace http {
         BOOST_LOG(info) << "Created the local API token: "sv << path;
       }
     }
+#ifdef _WIN32
+    // The rest of the config folder is readable by every local account. Keep the token to SYSTEM,
+    // Administrators and people signed in at this PC (not services, network logons or app sandboxes).
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;IU)", SDDL_REVISION_1, &sd, nullptr)) {
+      BOOL present = FALSE, defaulted = FALSE;
+      PACL dacl = nullptr;
+      if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)) {
+        auto wpath = fs::path(path).wstring();
+        auto err = SetNamedSecurityInfoW(wpath.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
+        if (err != ERROR_SUCCESS) {
+          BOOST_LOG(debug) << "Couldn't restrict access to the API token: "sv << err;
+        }
+      }
+      LocalFree(sd);
+    }
+#endif
     api_token = std::move(token);
   }
 

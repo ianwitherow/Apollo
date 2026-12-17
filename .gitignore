@@ -57,3 +57,4 @@ package-lock.json
 *.pyc
 venv/
 build-log.txt
+test-run/

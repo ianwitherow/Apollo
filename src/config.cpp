@@ -1089,13 +1089,6 @@ namespace config {
   }
 
   void apply_config(std::unordered_map<std::string, std::string> &&vars) {
-#ifndef __ANDROID__
-    // TODO: Android can possibly support this
-    if (!fs::exists(stream.file_apps.c_str())) {
-      fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps);
-    }
-#endif
-
     for (auto &[name, val] : vars) {
     #ifdef _WIN32
       BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << utf8ToAcp(val) << ']';
@@ -1247,6 +1240,17 @@ namespace config {
     int_between_f(vars, "wan_encryption_mode", stream.wan_encryption_mode, {0, 2});
 
     path_f(vars, "file_apps", stream.file_apps);
+#ifndef __ANDROID__
+    // Seed the app list once file_apps is known, so a custom path gets the defaults too.
+    // TODO: Android can possibly support this
+    if (!fs::exists(stream.file_apps.c_str())) {
+      std::error_code ec;
+      fs::copy_file(SUNSHINE_ASSETS_DIR "/apps.json", stream.file_apps, ec);
+      if (ec) {
+        BOOST_LOG(warning) << "Couldn't create "sv << stream.file_apps << " from the default app list: "sv << ec.message();
+      }
+    }
+#endif
     int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
 
     map_int_int_f(vars, "keybindings"s, input.keybindings);

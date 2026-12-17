@@ -21,6 +21,16 @@ target_link_libraries(audio-info
         ${PLATFORM_LIBRARIES})
 target_compile_options(audio-info PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
+add_executable(apollo apollo.cpp)
+set_target_properties(apollo PROPERTIES CXX_STANDARD 23)
+target_link_libraries(apollo
+        ${CURL_STATIC_LIBRARIES}
+        nlohmann_json::nlohmann_json
+        ${CMAKE_THREAD_LIBS_INIT}
+        wtsapi32
+        ${PLATFORM_LIBRARIES})
+target_compile_options(apollo PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+
 add_executable(sunshinesvc sunshinesvc.cpp)
 set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23)
 target_link_libraries(sunshinesvc
