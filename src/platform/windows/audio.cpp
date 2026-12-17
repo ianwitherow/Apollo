@@ -6,6 +6,7 @@
 
 // standard includes
 #include <format>
+#include <utility>
 
 // platform includes
 #include <Audioclient.h>
@@ -447,7 +448,7 @@ namespace platf::audio {
       return capture_e::ok;
     }
 
-    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out) {
+    int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out, device_t capture_device) {
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
@@ -478,7 +479,7 @@ namespace platf::audio {
         return -1;
       }
 
-      auto device = default_device(device_enum);
+      select_capture_device(std::move(capture_device));
       if (!device) {
         return -1;
       }
@@ -589,8 +590,11 @@ namespace platf::audio {
           (*default_endpt_changed_cb)();
         }
 
-        // Reinitialize to pick up the new default device
-        return capture_e::reinit;
+        // Reinitialize to pick up the new default device, unless capture is
+        // pinned to an explicitly requested sink
+        if (follows_default_device) {
+          return capture_e::reinit;
+        }
       }
 
       status = WaitForSingleObjectEx(audio_event.get(), default_latency_ms, FALSE);
@@ -678,8 +682,21 @@ namespace platf::audio {
     util::buffer_t<float> sample_buf;
     float *sample_buf_pos;
     int channels;
+    bool follows_default_device = true;  ///< Whether capture follows the default render device rather than an explicit sink.
 
     HANDLE mmcss_task_handle = nullptr;
+
+    /**
+     * @brief Capture an explicit device, or follow the default render device when none is given.
+     */
+    void select_capture_device(device_t capture_device) {
+      follows_default_device = !capture_device;
+      if (follows_default_device) {
+        device = default_device(device_enum);
+      } else {
+        device = std::move(capture_device);
+      }
+    }
   };
 
   class audio_control_t: public ::platf::audio_control_t {
@@ -761,10 +778,49 @@ namespace platf::audio {
       return std::nullopt;
     }
 
+    /**
+     * @brief Resolve a sink name (a virtual-sink encoding or a device name/ID) to an active render device.
+     */
+    device_t get_sink_device(const std::string &sink) {
+      std::wstring device_id;
+      if (auto virtual_sink_info = extract_virtual_sink_info(sink)) {
+        device_id = virtual_sink_info->first;
+      } else if (auto matched = find_device_id(match_all_fields(from_utf8(sink)))) {
+        device_id = matched->second;
+      } else {
+        return nullptr;
+      }
+
+      device_t device;
+      if (FAILED(device_enum->GetDevice(device_id.c_str(), &device))) {
+        return nullptr;
+      }
+
+      if (DWORD device_state {}; FAILED(device->GetState(&device_state)) || device_state != DEVICE_STATE_ACTIVE) {
+        return nullptr;
+      }
+
+      return device;
+    }
+
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
       auto mic = std::make_unique<mic_wasapi_t>();
 
-      if (mic->init(sample_rate, frame_size, channels)) {
+      // Prefer the sink assigned to this capture session, since it accounts for the priority
+      // between virtual and configured sinks. Capture it directly rather than relying on it being
+      // the default render device, so audio keeps working when the default differs or changes.
+      const auto &requested_sink = assigned_sink.empty() ? config::audio.sink : assigned_sink;
+      device_t capture_device;
+      if (!requested_sink.empty()) {
+        capture_device = get_sink_device(requested_sink);
+        if (capture_device) {
+          BOOST_LOG(info) << "Capturing audio from sink ["sv << requested_sink << ']';
+        } else {
+          BOOST_LOG(warning) << "Couldn't resolve audio sink ["sv << requested_sink << "] to a capture device; capturing the default device"sv;
+        }
+      }
+
+      if (mic->init(sample_rate, frame_size, channels, std::move(capture_device))) {
         return nullptr;
       }
 
