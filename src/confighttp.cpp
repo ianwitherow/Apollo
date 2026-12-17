@@ -1343,7 +1343,7 @@ namespace confighttp {
     out["name"] = config::nvhttp.sunshine_name;
     out["version"] = PROJECT_VERSION;
     out["platform"] = SUNSHINE_PLATFORM;
-    out["auth_mode"] = config::sunshine.web_ui_auth.empty() ? "password" : config::sunshine.web_ui_auth;
+    out["auth_mode"] = config::sunshine.web_ui_auth.empty() ? "lan" : config::sunshine.web_ui_auth;
     out["has_password"] = !config::sunshine.username.empty();
     out["logged_in_without_password"] = auth_bypassed(request);
     out["new_client_perm"] = config::nvhttp.new_client_perm;
@@ -1434,7 +1434,7 @@ namespace confighttp {
     }
     nlohmann::json output_tree;
     const auto &mode = config::sunshine.web_ui_auth;
-    output_tree["mode"] = mode.empty() ? "password" : mode;
+    output_tree["mode"] = mode.empty() ? "lan" : mode;
     output_tree["has_password"] = !config::sunshine.username.empty();
     output_tree["logged_in_without_password"] = auth_bypassed(request);
     send_response(response, output_tree);

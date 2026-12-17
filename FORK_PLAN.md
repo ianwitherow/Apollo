@@ -73,7 +73,8 @@ with a long settings form. Proposal, to agree before building:
 - [x] 1.5 `$(APOLLO_CLIENT_WIDTH)` and the other per-stream variables now work in app commands:
   they were expanded when the app list loaded, before any stream existed. Tested.
 - [x] Also: a custom `file_apps` path gets seeded with the default list.
-- [x] 2 `web_ui_auth` = password | lan (no `off`: the internet always needs the password);
+- [x] 2 `web_ui_auth` = lan (default: no login and no welcome page from this PC or the LAN) |
+  password (always ask). No `off`: the internet always needs the password;
   "Don't use a password" on the welcome page; `/api/auth-mode`; `api_token` (SYSTEM, Admins,
   interactive users) accepted from this PC only.
 - [x] 2 `apollo` CLI: status, pair, otp, clients (set/allow/deny/rename/disconnect/unpair), apps

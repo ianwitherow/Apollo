@@ -1230,6 +1230,8 @@ namespace config {
 
     string_restricted_f(vars, "origin_web_ui_allowed", nvhttp.origin_web_ui_allowed, {"pc"sv, "lan"sv, "wan"sv});
     string_restricted_f(vars, "new_client_perm", nvhttp.new_client_perm, {"full"sv, "play"sv, "view"sv});
+    // Default: no login from this PC or the LAN. The internet always needs the password.
+    sunshine.web_ui_auth = "lan";
     string_restricted_f(vars, "web_ui_auth", sunshine.web_ui_auth, {"password"sv, "lan"sv});
 
     // Read by the Windows service (tools/sunshinesvc.cpp), not by Sunshine; parsed here so it

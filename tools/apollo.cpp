@@ -467,7 +467,7 @@ Usage: apollo [--config FILE] [--json] <command> [args]
         connected.push_back(d.value("name", "?"));
       }
     }
-    std::string auth = cfg.value("web_ui_auth", "password");
+    std::string auth = cfg.value("web_ui_auth", "lan");
 
     if (g_json) {
       print_json({
