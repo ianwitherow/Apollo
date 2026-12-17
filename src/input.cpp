@@ -155,6 +155,19 @@ namespace input {
     button_state_e back_button_state;
   };
 
+  /**
+   * @brief Which client keys (side-less, left, right) currently hold one modifier.
+   */
+  struct modifier_state_t {
+    [[nodiscard]] bool any_pressed() const {
+      return generic_pressed || left_pressed || right_pressed;
+    }
+
+    bool generic_pressed = false;
+    bool left_pressed = false;
+    bool right_pressed = false;
+  };
+
   struct input_t {
     enum shortkey_e {
       CTRL = 0x1,  ///< Control key
@@ -181,8 +194,9 @@ namespace input {
     // Keep track of alt+ctrl+shift key combo
     int shortcutFlags;
 
-    bool left_alt_pressed = false;
-    bool right_alt_pressed = false;
+    modifier_state_t shift_keys;  ///< Client Shift keys contributing to the aggregate Shift flag.
+    modifier_state_t control_keys;  ///< Client Control keys contributing to the aggregate Control flag.
+    modifier_state_t alt_keys;  ///< Client Alt keys contributing to the aggregate Alt flag.
 
     std::vector<gamepad_t> gamepads;
     std::unique_ptr<platf::client_input_t> client_context;
@@ -634,13 +648,53 @@ namespace input {
   /**
    * @brief Update flags for keyboard shortcut combo's
    */
-  inline void update_shortcutFlags(int *flags, short keyCode, bool release) {
+  void update_modifier_state(input_t &input, short key_code, bool release) {
+    const bool pressed = !release;
+    switch (key_code) {
+      case VKEY_SHIFT:
+        input.shift_keys.generic_pressed = pressed;
+        break;
+      case VKEY_LSHIFT:
+        input.shift_keys.left_pressed = pressed;
+        break;
+      case VKEY_RSHIFT:
+        input.shift_keys.right_pressed = pressed;
+        break;
+      case VKEY_CONTROL:
+        input.control_keys.generic_pressed = pressed;
+        break;
+      case VKEY_LCONTROL:
+        input.control_keys.left_pressed = pressed;
+        break;
+      case VKEY_RCONTROL:
+        input.control_keys.right_pressed = pressed;
+        break;
+      case VKEY_MENU:
+        input.alt_keys.generic_pressed = pressed;
+        break;
+      case VKEY_LMENU:
+        input.alt_keys.left_pressed = pressed;
+        break;
+      case VKEY_RMENU:
+        input.alt_keys.right_pressed = pressed;
+        break;
+      default:
+        break;
+    }
+  }
+
+  // Left, right and side-less keys set the same aggregate bit, so releasing one of them
+  // must not clear it while another is still held.
+  inline void update_shortcutFlags(input_t &input, short keyCode, bool release) {
+    int *flags = &input.shortcutFlags;
     switch (keyCode) {
       case VKEY_SHIFT:
       case VKEY_LSHIFT:
       case VKEY_RSHIFT:
         if (release) {
-          *flags &= ~input_t::SHIFT;
+          if (!input.shift_keys.any_pressed()) {
+            *flags &= ~input_t::SHIFT;
+          }
         } else {
           *flags |= input_t::SHIFT;
         }
@@ -649,7 +703,9 @@ namespace input {
       case VKEY_LCONTROL:
       case VKEY_RCONTROL:
         if (release) {
-          *flags &= ~input_t::CTRL;
+          if (!input.control_keys.any_pressed()) {
+            *flags &= ~input_t::CTRL;
+          }
         } else {
           *flags |= input_t::CTRL;
         }
@@ -658,7 +714,9 @@ namespace input {
       case VKEY_LMENU:
       case VKEY_RMENU:
         if (release) {
-          *flags &= ~input_t::ALT;
+          if (!input.alt_keys.any_pressed()) {
+            *flags &= ~input_t::ALT;
+          }
         } else {
           *flags |= input_t::ALT;
         }
@@ -733,16 +791,12 @@ namespace input {
     auto release = util::endian::little(packet->header.magic) == KEY_UP_EVENT_MAGIC;
     auto keyCode = packet->keyCode & 0x00FF;
 
-    if (keyCode == VKEY_LMENU) {
-      input->left_alt_pressed = !release;
-    } else if (keyCode == VKEY_RMENU) {
-      input->right_alt_pressed = !release;
-    }
+    update_modifier_state(*input, keyCode, release);
 
     // Right-alt maps to meta, so it must not also register as ALT
     int modifiers = packet->modifiers;
     if (config::input.key_rightalt_to_key_win &&
-        input->right_alt_pressed && !input->left_alt_pressed) {
+        input->alt_keys.right_pressed && !input->alt_keys.left_pressed) {
       modifiers &= ~MODIFIER_ALT;
     }
 
@@ -790,7 +844,10 @@ namespace input {
 
     send_key_and_modifiers(keyCode, release, packet->flags, synthetic_modifiers);
 
-    update_shortcutFlags(&input->shortcutFlags, map_keycode(keyCode), release);
+    // Track the modifier state the client is holding, not the remapped host key: it's compared
+    // with packet->modifiers, which is client-side, so a keybinding that moves Alt off VKEY_*MENU
+    // must not clear the ALT bit here.
+    update_shortcutFlags(*input, keyCode, release);
   }
 
   /**
@@ -1770,7 +1827,10 @@ namespace input {
           // already released
           continue;
         }
-        platf::keyboard_update(platf_input, vk_from_kpid(kp.first) & 0x00FF, true, flags_from_kpid(kp.first));
+        // key_press is keyed on the client's unmapped key code, but the press went out through
+        // map_keycode(). Release the host key that actually went down, or a remapped modifier
+        // stays latched after the client disconnects.
+        platf::keyboard_update(platf_input, map_keycode(vk_from_kpid(kp.first) & 0x00FF), true, flags_from_kpid(kp.first));
         key_press[kp.first] = false;
       }
     });
