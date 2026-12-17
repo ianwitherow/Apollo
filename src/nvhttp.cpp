@@ -427,7 +427,32 @@ namespace nvhttp {
 
   void add_authorized_client(const p_named_cert_t& named_cert_p) {
     client_t &client = client_root;
-    client.named_devices.push_back(named_cert_p);
+
+    // A device that pairs again with the same certificate is the same device: keep its record
+    // (permissions, display mode, commands) under the new name, and drop any older duplicates,
+    // which would otherwise match first and keep the stale name and permissions.
+    auto certificate = crypto::x509(named_cert_p->cert);
+    p_named_cert_t existing;
+    if (certificate) {
+      std::erase_if(client.named_devices, [&](const p_named_cert_t &device) {
+        auto device_certificate = crypto::x509(device->cert);
+        if (!device_certificate || X509_cmp(device_certificate.get(), certificate.get()) != 0) {
+          return false;
+        }
+        if (!existing) {
+          existing = device;
+          return false;
+        }
+        return true;
+      });
+    }
+
+    if (existing) {
+      BOOST_LOG(info) << "["sv << existing->name << "] paired again; keeping its settings under the name ["sv << named_cert_p->name << ']';
+      existing->name = named_cert_p->name;
+    } else {
+      client.named_devices.push_back(named_cert_p);
+    }
 
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     system_tray::update_tray_paired(named_cert_p->name);
