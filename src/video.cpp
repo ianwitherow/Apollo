@@ -1786,7 +1786,10 @@ namespace video {
       // Allow the encoding device a final opportunity to set/unset or override any options
       encode_device->init_codec_options(ctx.get(), &options);
 
-      if (auto status = avcodec_open2(ctx.get(), codec, &options)) {
+      // avcodec_open2() leaves rejected or unused options in the dictionary; free them before a retry or return.
+      const auto status = avcodec_open2(ctx.get(), codec, &options);
+      av_dict_free(&options);
+      if (status) {
         char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
 
         if (!video_format.fallback_options.empty() && retries == 0) {
