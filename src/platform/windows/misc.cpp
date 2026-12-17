@@ -1078,7 +1078,7 @@ namespace platf {
     }
     // Use the system command processor and disable AutoRun and delayed environment expansion.
     // start performs shell activation in the user's process context, including MSIX activation.
-    const auto command = utf_utils::to_utf8(make_url_launch_command(std::wstring {system_directory.data(), length} + L"\\cmd.exe", utf_utils::from_utf8(url)));
+    const auto command = to_utf8(make_url_launch_command(std::wstring {system_directory.data(), length} + L"\\cmd.exe", from_utf8(url)));
     boost::process::v1::environment _env = boost::this_process::environment();
     auto working_dir = boost::filesystem::path();
     std::error_code ec;
