@@ -36,19 +36,40 @@ namespace upnp {
     std::string description;
   };
 
-  static std::string_view status_string(int status) {
-    switch (status) {
-      case 0:
-        return "No IGD device found"sv;
-      case 1:
-        return "Valid IGD device found"sv;
-      case 2:
-        return "Valid IGD device found,  but it isn't connected"sv;
-      case 3:
-        return "A UPnP device has been found,  but it wasn't recognized as an IGD"sv;
-    }
+  // UPNP_GetValidIGD() results. MiniUPnPc API 18 (2.2.8) inserted "private IP" as 2, moving the rest up by one.
+#if (MINIUPNPC_API_VERSION >= 18)
+  static constexpr int IGD_PRIVATE_IP = 2;
+  static constexpr int IGD_DISCONNECTED = 3;
+  static constexpr int IGD_UNKNOWN_DEVICE = 4;
+#else
+  static constexpr int IGD_PRIVATE_IP = -1;  // not reported by older MiniUPnPc
+  static constexpr int IGD_DISCONNECTED = 2;
+  static constexpr int IGD_UNKNOWN_DEVICE = 3;
+#endif
 
+  static std::string_view status_string(int status) {
+    if (status == 0) {
+      return "No IGD device found"sv;
+    }
+    if (status == 1) {
+      return "Valid IGD device found"sv;
+    }
+    if (status == IGD_PRIVATE_IP) {
+      return "Valid IGD device found, but it has a private IP address"sv;
+    }
+    if (status == IGD_DISCONNECTED) {
+      return "Valid IGD device found, but it isn't connected"sv;
+    }
+    if (status == IGD_UNKNOWN_DEVICE) {
+      return "A UPnP device has been found, but it wasn't recognized as an IGD"sv;
+    }
     return "Unknown status"sv;
+  }
+
+  /// Connected, private-IP and "not connected" IGDs can all take port mappings; some routers report
+  /// themselves as disconnected even when they work.
+  static bool is_valid_igd(int status) {
+    return status == 1 || status == IGD_PRIVATE_IP || status == IGD_DISCONNECTED;
   }
 
   /**
@@ -113,7 +134,7 @@ namespace upnp {
       urls_t urls;
       std::array<char, INET6_ADDRESS_STRLEN> lan_addr;
       auto status = upnp::UPNP_GetValidIGDStatus(device, &urls, &data, lan_addr);
-      if (status != 1 && status != 2) {
+      if (!is_valid_igd(status)) {
         BOOST_LOG(debug) << "No valid IPv6 IGD: "sv << status_string(status);
         return false;
       }
@@ -325,7 +346,7 @@ namespace upnp {
 
         urls_t urls;
         auto status = upnp::UPNP_GetValidIGDStatus(device, &urls, &data, lan_addr);
-        if (status != 1 && status != 2) {
+        if (!is_valid_igd(status)) {
           BOOST_LOG(error) << status_string(status);
           mapped = false;
           continue;
