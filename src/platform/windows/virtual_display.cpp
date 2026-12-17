@@ -327,59 +327,82 @@ std::wstring getPrimaryDisplay() {
 	return primaryDeviceName;
 }
 
+/**
+ * Make a display primary with the CCD API: the primary display is the one at the desktop origin,
+ * so shift every source so this one lands on (0, 0), keeping the layout around it.
+ *
+ * The old ChangeDisplaySettingsEx(CDS_SET_PRIMARY) route fails for SudoVDA displays on Windows 11
+ * 24H2 and later (DISP_CHANGE_FAILED), which is why "make the virtual display primary" stopped working.
+ */
 bool setPrimaryDisplay(const wchar_t* primaryDeviceName) {
-	DEVMODEW primaryDevMode{};
-	if (!getDeviceSettings(primaryDeviceName, primaryDevMode)) {
+	UINT32 pathCount = 0;
+	UINT32 modeCount = 0;
+	if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS) {
 		return false;
-	};
+	}
+	std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+	std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+	if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS) {
+		return false;
+	}
+	paths.resize(pathCount);
+	modes.resize(modeCount);
 
-	int offset_x = primaryDevMode.dmPosition.x;
-	int offset_y = primaryDevMode.dmPosition.y;
-
-	LONG result;
-
-	DISPLAY_DEVICEW displayDevice;
-	displayDevice.cb = sizeof(DISPLAY_DEVICEA);
-	int device_index = 0;
-
-	while (EnumDisplayDevicesW(NULL, device_index, &displayDevice, 0)) {
-		device_index++;
-		if (!(displayDevice.StateFlags & DISPLAY_DEVICE_ACTIVE)) {
+	// Find the source mode (desktop position) of the display we want.
+	DISPLAYCONFIG_MODE_INFO* target = nullptr;
+	for (auto& path : paths) {
+		DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName = {};
+		sourceName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+		sourceName.header.size = sizeof(sourceName);
+		sourceName.header.adapterId = path.sourceInfo.adapterId;
+		sourceName.header.id = path.sourceInfo.id;
+		if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS) {
 			continue;
 		}
-
-		DEVMODEW devMode{};
-		if (getDeviceSettings(displayDevice.DeviceName, devMode)) {
-			devMode.dmPosition.x -= offset_x;
-			devMode.dmPosition.y -= offset_y;
-			devMode.dmFields = DM_POSITION;
-
-			result = ChangeDisplaySettingsExW(displayDevice.DeviceName, &devMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
-			if (result != DISP_CHANGE_SUCCESSFUL) {
-				wprintf(L"[SUDOVDA] Changing config for display %ls failed!\n\n", displayDevice.DeviceName);
-				return false;
+		if (_wcsicmp(sourceName.viewGdiDeviceName, primaryDeviceName) != 0) {
+			continue;
+		}
+		for (auto& mode : modes) {
+			if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE &&
+			    mode.adapterId.HighPart == path.sourceInfo.adapterId.HighPart &&
+			    mode.adapterId.LowPart == path.sourceInfo.adapterId.LowPart &&
+			    mode.id == path.sourceInfo.id) {
+				target = &mode;
+				break;
 			}
+		}
+		break;
+	}
+	if (!target) {
+		wprintf(L"[SUDOVDA] Can't make %ls primary: it isn't an active display.\n", primaryDeviceName);
+		return false;
+	}
+
+	const LONG offsetX = target->sourceMode.position.x;
+	const LONG offsetY = target->sourceMode.position.y;
+	if (offsetX == 0 && offsetY == 0) {
+		return true;  // already primary
+	}
+
+	for (auto& mode : modes) {
+		if (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+			mode.sourceMode.position.x -= offsetX;
+			mode.sourceMode.position.y -= offsetY;
 		}
 	}
 
-	// Update primary device's config to ensure it's primary
-	primaryDevMode.dmPosition.x = 0;
-	primaryDevMode.dmPosition.y = 0;
-	primaryDevMode.dmFields = DM_POSITION;
-	result = ChangeDisplaySettingsExW(primaryDeviceName, &primaryDevMode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY, NULL);
-	if (result != DISP_CHANGE_SUCCESSFUL) {
-		wprintf(L"[SUDOVDA] Changing config for primary display %ls failed!\n\n", primaryDeviceName);
+	LONG status = SetDisplayConfig(
+		pathCount,
+		paths.data(),
+		modeCount,
+		modes.data(),
+		SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES
+	);
+	if (status != ERROR_SUCCESS) {
+		wprintf(L"[SUDOVDA] Making %ls primary failed (SetDisplayConfig error %ld).\n", primaryDeviceName, status);
 		return false;
 	}
-
-	wprintf(L"[SUDOVDA] Applying primary display %ls ...\n\n", primaryDeviceName);
-
-	result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
-	if (result != DISP_CHANGE_SUCCESSFUL) {
-		wprintf(L"[SUDOVDA] Applying display coinfig failed!\n\n");
-		return false;
-	}
-
+	wprintf(L"[SUDOVDA] %ls is now the primary display.\n", primaryDeviceName);
 	return true;
 }
 

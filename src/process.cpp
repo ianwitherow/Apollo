@@ -316,6 +316,17 @@ namespace proc {
             VDISPLAY::changeDisplaySettings2(vdisplayName.c_str(), render_width, render_height, target_fps, true);
           }
 
+          // Games open on the primary display, so make the virtual display primary for the stream.
+          if (config::video.virtual_display_primary) {
+            auto previous = VDISPLAY::getPrimaryDisplay();
+            if (VDISPLAY::setPrimaryDisplay(vdisplayName.c_str())) {
+              this->previous_primary_display = previous;
+              BOOST_LOG(info) << "Virtual Display is now primary (was " << platf::to_utf8(previous) << ")";
+            } else {
+              BOOST_LOG(warning) << "Couldn't make the Virtual Display primary; apps may open on another display";
+            }
+          }
+
           // Set virtual_display to true when everything went fine
           this->virtual_display = true;
           this->display_name = platf::to_utf8(vdisplayName);
@@ -757,6 +768,17 @@ namespace proc {
     }
 
     bool used_virtual_display = vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK && _launch_session && _launch_session->virtual_display;
+
+    // Put the primary display back before the virtual display goes, so Windows doesn't pick one.
+    if (!previous_primary_display.empty()) {
+      if (VDISPLAY::setPrimaryDisplay(previous_primary_display.c_str())) {
+        BOOST_LOG(info) << "Primary display restored to " << platf::to_utf8(previous_primary_display);
+      } else {
+        BOOST_LOG(warning) << "Couldn't restore the primary display to " << platf::to_utf8(previous_primary_display);
+      }
+      previous_primary_display.clear();
+    }
+
     if (used_virtual_display) {
       if (VDISPLAY::removeVirtualDisplay(_launch_session->display_guid)) {
         BOOST_LOG(info) << "Virtual Display removed successfully";

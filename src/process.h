@@ -110,6 +110,8 @@ namespace proc {
     bool initial_hdr = false;
     bool virtual_display = false;
     bool allow_client_commands = false;
+    // The primary display before the virtual display was made primary (empty if we didn't).
+    std::wstring previous_primary_display;
 
     proc_t(
       boost::process::v1::environment &&env,

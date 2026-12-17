@@ -149,6 +149,10 @@ namespace config {
     std::string fallback_mode;
     bool isolated_virtual_display_option;
     bool ignore_encoder_probe_failure;
+
+    // Make the virtual display primary while streaming (so games open on it), and put the
+    // previous primary back afterwards. Default on.
+    bool virtual_display_primary;
   };
 
   struct audio_t {
