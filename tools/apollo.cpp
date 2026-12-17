@@ -994,6 +994,37 @@ Usage: apollo [--config FILE] [--json] <command> [args]
       }
     }
 
+    // The plain-HTTP pairing port answers /serverinfo to anyone: a real check that the server runs.
+    {
+      int port = web_port - 1;
+      CURL *curl = curl_easy_init();
+      std::string url = "http://127.0.0.1:" + std::to_string(port) + "/serverinfo";
+      std::string sink;
+      long status = 0;
+      curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+      curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+      curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+      curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
+      curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+      curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+      auto rc = curl_easy_perform(curl);
+      if (rc == CURLE_OK) {
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+      }
+      curl_easy_cleanup(curl);
+      if (rc == CURLE_OK && status == 200) {
+        ok("Moonlight's discovery port " + std::to_string(port) + " answers");
+      } else {
+        bad("Moonlight's discovery port " + std::to_string(port) + " doesn't answer (" + (rc == CURLE_OK ? "HTTP " + std::to_string(status) : std::string(curl_easy_strerror(rc))) + ")",
+#ifdef _WIN32
+            "Restart Apollo: apollo service restart (as administrator)"
+#else
+            "Restart Apollo"
+#endif
+        );
+      }
+    }
+
     // The pairing/launch port is where the old "stuck after pairing" hang showed up.
     {
       int port = web_port - 1;  // the base port; Moonlight's HTTPS port is base - 5

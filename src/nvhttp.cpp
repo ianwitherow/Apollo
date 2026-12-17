@@ -1789,8 +1789,14 @@ namespace nvhttp {
     handler_tracker_t https_tracker, http_tracker;
     track_handlers(https_server, https_tracker);
     track_handlers(http_server, http_tracker);
-    https_server.io_service = std::make_shared<SimpleWeb::io_context>();
-    http_server.io_service = std::make_shared<SimpleWeb::io_context>();
+
+    // Each server creates and runs its own io_context in start() (Simple-Web-Server only runs one
+    // it made itself). Once running, it hands it to the watchdog from its own thread.
+    struct watched_io_t {
+      std::mutex mutex;
+      std::shared_ptr<SimpleWeb::io_context> io;
+    };
+    watched_io_t https_io, http_io;
 
     std::atomic<bool> stop_watchdog {false};
     std::thread watchdog {[&]() {
@@ -1809,12 +1815,23 @@ namespace nvhttp {
         }
 
         // Each beat only lands if the server's thread gets to it.
-        boost::asio::post(*https_server.io_service, [https_beat]() {
-          *https_beat = clock::now().time_since_epoch().count();
-        });
-        boost::asio::post(*http_server.io_service, [http_beat]() {
-          *http_beat = clock::now().time_since_epoch().count();
-        });
+        auto send_beat = [](watched_io_t &watched, auto &beat) {
+          std::shared_ptr<SimpleWeb::io_context> io;
+          {
+            std::lock_guard lock(watched.mutex);
+            io = watched.io;
+          }
+          if (!io) {
+            // Not running yet: nothing to judge.
+            *beat = clock::now().time_since_epoch().count();
+            return;
+          }
+          boost::asio::post(*io, [beat]() {
+            *beat = clock::now().time_since_epoch().count();
+          });
+        };
+        send_beat(https_io, https_beat);
+        send_beat(http_io, http_beat);
 
         auto check = [&](const char *name, auto &beat, handler_tracker_t &tracker) {
           auto silent = clock::now() - clock::time_point(clock::duration(beat->load()));
@@ -1840,9 +1857,12 @@ namespace nvhttp {
       }
     }};
 
-    auto accept_and_run = [&](auto *http_server) {
+    auto accept_and_run = [&](auto *http_server, watched_io_t *watched) {
       try {
-        http_server->start();
+        http_server->start([http_server, watched](unsigned short) {
+          std::lock_guard lock(watched->mutex);
+          watched->io = http_server->io_service;
+        });
       } catch (boost::system::system_error &err) {
         // It's possible the exception gets thrown after calling http_server->stop() from a different thread
         if (shutdown_event->peek()) {
@@ -1854,8 +1874,8 @@ namespace nvhttp {
         return;
       }
     };
-    std::thread ssl {accept_and_run, &https_server};
-    std::thread tcp {accept_and_run, &http_server};
+    std::thread ssl {accept_and_run, &https_server, &https_io};
+    std::thread tcp {accept_and_run, &http_server, &http_io};
 
     // Wait for any event
     shutdown_event->view();

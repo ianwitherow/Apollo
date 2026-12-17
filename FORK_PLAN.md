@@ -65,7 +65,8 @@ with a long settings form. Proposal, to agree before building:
   stream and restores the old primary before the virtual display goes. *Needs a real stream to test.*
 - [x] 1.3 Watchdog on the pairing/launch servers: if a server's thread stops running queued work for
   2 minutes, log which request it was stuck in and restart Apollo. (Not multi-threading the servers:
-  the handlers share state and were written for one thread.) No false trigger in a test run.
+  the handlers share state and were written for one thread.) Tested: no false trigger over
+  2.5 minutes; it did fire (and restarted) when a server really wasn't running its thread.
 - [x] 1.4 The service moves a session that Remote Desktop left behind back to the console when
   nobody is signed in there (`rdp_reattach_console`, default on). "Switch user" sessions are left
   alone. *Needs the fork's service installed to test.*
