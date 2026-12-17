@@ -1230,6 +1230,13 @@ namespace config {
     string_restricted_f(vars, "new_client_perm", nvhttp.new_client_perm, {"full"sv, "play"sv, "view"sv});
     string_restricted_f(vars, "web_ui_auth", sunshine.web_ui_auth, {"password"sv, "lan"sv});
 
+    // Read by the Windows service (tools/sunshinesvc.cpp), not by Sunshine; parsed here so it
+    // isn't reported as an unknown option.
+    {
+      bool rdp_reattach_console = true;
+      bool_f(vars, "rdp_reattach_console", rdp_reattach_console);
+    }
+
     int to = -1;
     int_between_f(vars, "ping_timeout", to, {-1, std::numeric_limits<int>::max()});
     if (to != -1) {

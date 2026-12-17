@@ -4,6 +4,8 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <format>
+#include <mutex>
+#include <set>
 #include <string>
 #include <Windows.h>
 #include <WtsApi32.h>
@@ -18,6 +20,10 @@ SERVICE_STATUS service_status;
 HANDLE stop_event;
 HANDLE session_change_event;
 
+// Sessions that were disconnected from Remote Desktop (not by fast user switching).
+std::mutex remote_disconnected_mutex;
+std::set<DWORD> remote_disconnected;
+
 #define SERVICE_NAME "ApolloService"
 
 DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, LPVOID lpContext) {
@@ -28,7 +34,18 @@ DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, L
     case SERVICE_CONTROL_SESSIONCHANGE:
       // If a new session connects to the console, restart Sunshine
       // to allow it to spawn inside the new console session.
-      if (dwEventType == WTS_CONSOLE_CONNECT) {
+      // A Remote Desktop session closing may leave its user stranded away from the console,
+      // so check for that too (see ReattachStrandedSession).
+      if (lpEventData) {
+        auto session_id = static_cast<PWTSSESSION_NOTIFICATION>(lpEventData)->dwSessionId;
+        std::lock_guard lock(remote_disconnected_mutex);
+        if (dwEventType == WTS_REMOTE_DISCONNECT) {
+          remote_disconnected.insert(session_id);
+        } else if (dwEventType == WTS_CONSOLE_CONNECT || dwEventType == WTS_REMOTE_CONNECT || dwEventType == WTS_SESSION_LOGOFF) {
+          remote_disconnected.erase(session_id);
+        }
+      }
+      if (dwEventType == WTS_CONSOLE_CONNECT || dwEventType == WTS_REMOTE_DISCONNECT) {
         SetEvent(session_change_event);
       }
       return NO_ERROR;
@@ -130,6 +147,142 @@ HANDLE OpenLogFileHandle() {
   return CreateFileW(log_file_name, GENERIC_WRITE, FILE_SHARE_READ, &security_attributes, CREATE_ALWAYS, 0, nullptr);
 }
 
+HANDLE log_file = INVALID_HANDLE_VALUE;
+
+void LogLine(const std::string &message) {
+  if (log_file == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  SYSTEMTIME t;
+  GetLocalTime(&t);
+  auto line = std::format("[{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}]: Info: service: {}\r\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, message);
+  DWORD written;
+  WriteFile(log_file, line.data(), (DWORD) line.size(), &written, nullptr);
+}
+
+/**
+ * @brief Whether `rdp_reattach_console` is on in config\sunshine.conf (it is unless set to
+ * disabled/false/off/no/0). The service lives in tools\, next to config\.
+ */
+bool ReattachEnabled() {
+  WCHAR module_path[MAX_PATH];
+  GetModuleFileNameW(nullptr, module_path, _countof(module_path));
+  std::wstring path = module_path;
+  path.erase(path.find_last_of(L'\\'));  // tools
+  path.erase(path.find_last_of(L'\\') + 1);  // install dir
+  path += L"config\\sunshine.conf";
+
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    return true;
+  }
+  std::string content;
+  char buf[4096];
+  DWORD read;
+  while (ReadFile(file, buf, sizeof(buf), &read, nullptr) && read > 0) {
+    content.append(buf, read);
+  }
+  CloseHandle(file);
+
+  size_t pos = 0;
+  while (pos < content.size()) {
+    size_t end = content.find('\n', pos);
+    std::string line = content.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+    pos = end == std::string::npos ? content.size() : end + 1;
+
+    auto trim = [](std::string s) {
+      s.erase(0, s.find_first_not_of(" \t\r"));
+      s.erase(s.find_last_not_of(" \t\r") + 1);
+      return s;
+    };
+    auto eq = line.find('=');
+    if (eq == std::string::npos || trim(line.substr(0, eq)) != "rdp_reattach_console") {
+      continue;
+    }
+    std::string value = trim(line.substr(eq + 1));
+    for (auto &c : value) {
+      c = (char) tolower((unsigned char) c);
+    }
+    return !(value == "disabled" || value == "false" || value == "off" || value == "no" || value == "0");
+  }
+  return true;
+}
+
+std::wstring SessionUser(DWORD session_id) {
+  LPWSTR name = nullptr;
+  DWORD bytes = 0;
+  std::wstring user;
+  if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session_id, WTSUserName, &name, &bytes) && name) {
+    user = name;
+    WTSFreeMemory(name);
+  }
+  return user;
+}
+
+/**
+ * @brief If nobody is signed in at the console but someone's session is sitting disconnected
+ * (they closed Remote Desktop), move that session back to the console, as `tscon` does.
+ *
+ * Apollo starts apps as the console user and captures the console, so without this, streaming
+ * after a Remote Desktop session fails with "permission denied" until someone signs in at the PC.
+ * The session comes back unlocked on the PC's own screen, which is what streaming needs.
+ * Turn it off with `rdp_reattach_console = disabled`.
+ *
+ * @return true if a session was moved (the console session will change).
+ */
+bool ReattachStrandedSession(DWORD console_session_id) {
+  if (!SessionUser(console_session_id).empty() || !ReattachEnabled()) {
+    return false;
+  }
+
+  PWTS_SESSION_INFOW sessions = nullptr;
+  DWORD count = 0;
+  if (!WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) {
+    return false;
+  }
+  // Only sessions left behind by Remote Desktop. A session put aside by "Switch user" is also
+  // disconnected, and must stay where it is.
+  auto was_remote = [](DWORD id) {
+    {
+      std::lock_guard lock(remote_disconnected_mutex);
+      if (remote_disconnected.contains(id)) {
+        return true;
+      }
+    }
+    // Disconnected before the service started: go by the session's last protocol (2 = RDP).
+    LPWSTR data = nullptr;
+    DWORD bytes = 0;
+    bool rdp = false;
+    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, id, WTSClientProtocolType, &data, &bytes) && data) {
+      rdp = bytes >= sizeof(USHORT) && *reinterpret_cast<USHORT *>(data) == 2;
+      WTSFreeMemory(data);
+    }
+    return rdp;
+  };
+
+  DWORD target = 0xFFFFFFFF;
+  for (DWORD i = 0; i < count; ++i) {
+    auto id = sessions[i].SessionId;
+    if (sessions[i].State == WTSDisconnected && id != 0 && !SessionUser(id).empty() && was_remote(id)) {
+      target = id;
+      break;
+    }
+  }
+  WTSFreeMemory(sessions);
+  if (target == 0xFFFFFFFF) {
+    return false;
+  }
+
+  if (!WTSConnectSessionW(target, console_session_id, (PWSTR) L"", FALSE)) {
+    LogLine(std::format("couldn't move disconnected session {} to the console (error {})", target, GetLastError()));
+    return false;
+  }
+  LogLine(std::format("moved disconnected session {} to the console so apps can start (rdp_reattach_console)", target));
+  std::lock_guard lock(remote_disconnected_mutex);
+  remote_disconnected.erase(target);
+  return true;
+}
+
 bool RunTerminationHelper(HANDLE console_token, DWORD pid) {
   WCHAR module_path[MAX_PATH];
   GetModuleFileNameW(nullptr, module_path, _countof(module_path));
@@ -212,6 +365,7 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     SetServiceStatus(service_status_handle, &service_status);
     return;
   }
+  log_file = log_file_handle;
 
   // We can use a single STARTUPINFOEXW for all the processes that we launch
   STARTUPINFOEXW startup_info = {};
@@ -248,6 +402,11 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
       continue;
     }
 
+    if (ReattachStrandedSession(console_session_id)) {
+      // The console now belongs to that session; start Sunshine there on the next pass.
+      continue;
+    }
+
     auto console_token = DuplicateTokenForSession(console_session_id);
     if (console_token == nullptr) {
       continue;
@@ -277,7 +436,12 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
       switch (WaitForMultipleObjects(_countof(wait_objects), wait_objects, FALSE, INFINITE)) {
         case WAIT_OBJECT_0 + 2:
           if (WTSGetActiveConsoleSessionId() == console_session_id) {
-            // The active console session didn't actually change. Let Sunshine keep running.
+            // The active console session didn't change, but a Remote Desktop session may have just
+            // closed. If its user is now stranded, bring them back to the console; that changes
+            // the console session, and the event it raises restarts Sunshine there.
+            // Give Windows a moment to finish marking the session disconnected.
+            Sleep(1500);
+            ReattachStrandedSession(console_session_id);
             still_running = true;
             continue;
           }
