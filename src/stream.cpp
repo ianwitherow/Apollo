@@ -4,6 +4,7 @@
  */
 
 // standard includes
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <queue>
@@ -594,7 +595,14 @@ namespace stream {
           {
             net::packet_t packet {event.packet};
 
-            auto type = *(std::uint16_t *) packet->data;
+            // Ported from LizardByte/Sunshine 82bccdf6 (GHSA-c428-87f8-rrv5): a packet shorter than
+            // its 2-byte type used to be read past its end.
+            if (packet->data == nullptr || packet->dataLength < sizeof(std::uint16_t)) {
+              break;
+            }
+
+            std::uint16_t type;
+            std::memcpy(&type, packet->data, sizeof(type));
             std::string_view payload {(char *) packet->data + sizeof(type), packet->dataLength - sizeof(type)};
 
             call(type, session, payload, false);
@@ -979,7 +987,18 @@ namespace stream {
     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
 
-      auto tagged_cipher_length = util::endian::big(*(int32_t *) payload.data());
+      // Fork hardening (not in upstream): the declared length must fit in what arrived.
+      if (payload.size() < sizeof(std::int32_t)) {
+        BOOST_LOG(warning) << "Control: Runt input packet"sv;
+        return;
+      }
+      std::int32_t declared_length;
+      std::memcpy(&declared_length, payload.data(), sizeof(declared_length));
+      auto tagged_cipher_length = util::endian::big(declared_length);
+      if (tagged_cipher_length < 0 || (size_t) tagged_cipher_length > payload.size() - sizeof(tagged_cipher_length)) {
+        BOOST_LOG(warning) << "Control: Input packet shorter than its declared length"sv;
+        return;
+      }
       std::string_view tagged_cipher {payload.data() + sizeof(tagged_cipher_length), (size_t) tagged_cipher_length};
 
       std::vector<uint8_t> plaintext;
@@ -1056,6 +1075,14 @@ namespace stream {
     server->map(packetTypes[IDX_ENCRYPTED], [server](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_ENCRYPTED]"sv;
 
+      // Fork hardening (not in upstream): make sure the header and the declared length fit in what
+      // actually arrived before reading them. payload starts after the 2-byte type.
+      constexpr auto header_after_type = sizeof(control_encrypted_t) - sizeof(std::uint16_t);
+      if (payload.size() < header_after_type) {
+        BOOST_LOG(warning) << "Control: Runt packet"sv;
+        return;
+      }
+
       auto header = (control_encrypted_p) (payload.data() - 2);
 
       auto length = util::endian::little(header->length);
@@ -1067,6 +1094,10 @@ namespace stream {
       }
 
       auto tagged_cipher_length = length - 4;
+      if ((size_t) tagged_cipher_length > payload.size() - header_after_type) {
+        BOOST_LOG(warning) << "Control: Packet shorter than its declared length"sv;
+        return;
+      }
       std::string_view tagged_cipher {(char *) header->payload(), (size_t) tagged_cipher_length};
 
       auto &cipher = session->control.cipher;
