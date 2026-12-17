@@ -180,8 +180,8 @@ await web('DELETE', '/api/pin', { pairing_id: list[0].id })
 await r2.pending
 
 // 5. Passphrase (OTP) pairing: no PIN typed on the PC; the device proves it knows the passphrase.
-async function otpPair(client, uniqueid, passphrase, usePassphrase) {
-  const otp = (await web('POST', '/api/otp', { passphrase, deviceName: 'Pairtest OTP' })).json.otp
+async function otpPair(client, uniqueid, passphrase, usePassphrase, deviceName = 'Pairtest OTP') {
+  const otp = (await web('POST', '/api/otp', { passphrase, deviceName })).json.otp
   const salt = crypto.randomBytes(16)
   const otpauth = crypto.createHash('sha256').update(otp + hex(salt) + usePassphrase).digest('hex').toUpperCase()
   const first = await pairGet({ uniqueid, devicename: 'roth', updateState: 1, phrase: 'getservercert', salt: hex(salt), clientcert: hex(Buffer.from(client.pem)), otpauth })
@@ -193,6 +193,19 @@ check(good.paired && (await clientNames()).includes('Pairtest OTP'), 'right pass
 const bad = await otpPair(B, 'UNIQ-OTP2', 'testphrase', 'nottheone')
 check(!bad.paired, `wrong passphrase: not paired (${bad.step})`)
 check((await waiting()).length === 0, 'passphrase attempts never show up as waiting for a PIN')
+
+// 6. The same device pairing again (same certificate) updates its one record: the new name, but the
+// UUID and the permissions granted before are kept, and no duplicate appears.
+const clientList = async () => (await web('GET', '/api/clients/list')).json.named_certs || []
+const before = (await clientList()).find((c) => c.name === 'Pairtest OTP')
+const PERM_TEST = 0x00000300 // two input bits, unlike the default for new devices
+if (before) await web('POST', '/api/clients/update', { uuid: before.uuid, name: before.name, perm: PERM_TEST })
+const again = await otpPair(A, 'UNIQ-OTP1', 'testphrase', 'testphrase', 'Pairtest OTP renamed')
+const after = (await clientList()).filter((c) => c.name.startsWith('Pairtest OTP'))
+check(again.paired, `the same device can pair again (${again.step})`)
+check(after.length === 1 && after[0].name === 'Pairtest OTP renamed', `re-pairing left one record, renamed: ${JSON.stringify(after.map((c) => c.name))}`)
+check(!!before && after[0]?.uuid === before.uuid, 're-pairing kept the device\'s UUID')
+check(after[0]?.perm === PERM_TEST, `re-pairing kept the permissions granted before (0x${(after[0]?.perm ?? 0).toString(16)})`)
 
 // Clean up the paired test device.
 const clients = (await web('GET', '/api/clients/list')).json.named_certs || []
