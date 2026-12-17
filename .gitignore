@@ -58,3 +58,6 @@ package-lock.json
 venv/
 build-log.txt
 test-run/
+
+# fork: install layout from scripts/build-fork.sh stage
+/stage/

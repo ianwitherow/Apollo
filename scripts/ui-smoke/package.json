@@ -1,0 +1,9 @@
+{
+  "name": "apollo-ui-smoke",
+  "private": true,
+  "type": "module",
+  "description": "Screenshot every web UI page of a running Apollo and fail on console errors",
+  "dependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}
