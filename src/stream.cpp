@@ -4,6 +4,7 @@
  */
 
 // standard includes
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <future>
@@ -609,7 +610,19 @@ namespace stream {
           }
           break;
         case ENET_EVENT_TYPE_CONNECT:
-          BOOST_LOG(info) << "CLIENT CONNECTED"sv;
+          {
+            BOOST_LOG(info) << "CLIENT CONNECTED"sv;
+            // Without this the peer keeps ENet's default timeout (5 s minimum), so a short network outage
+            // drops the client even though the session itself tolerates ping_timeout. Extend ENet's retry
+            // window when the session's inactivity timeout needs more time; never shorten ENet's defaults.
+            const auto ping_timeout = static_cast<enet_uint32>(config::stream.ping_timeout.count());
+            enet_peer_timeout(
+              event.peer,
+              0,
+              std::max<enet_uint32>(ENET_PEER_TIMEOUT_MINIMUM, ping_timeout),
+              std::max<enet_uint32>(ENET_PEER_TIMEOUT_MAXIMUM, ping_timeout)
+            );
+          }
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
           BOOST_LOG(info) << "CLIENT DISCONNECTED"sv;
