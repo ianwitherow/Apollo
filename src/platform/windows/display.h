@@ -246,6 +246,11 @@ namespace platf::dxgi {
   };
 
   /**
+   * @brief Copy a mapped capture texture into a RAM image, undoing the display's rotation.
+   */
+  void copy_mapped_image(const D3D11_MAPPED_SUBRESOURCE &source, ::platf::img_t &destination, DXGI_MODE_ROTATION rotation);
+
+  /**
    * Display component for devices that use software encoders.
    */
   class display_ram_t: public display_base_t {
