@@ -175,6 +175,49 @@ namespace proc {
 #endif
   }
 
+  /**
+   * @brief Whether an environment variable name is one Apollo sets per stream
+   * (SUNSHINE_CLIENT_* or APOLLO_CLIENT_*), so it can only be filled in at launch.
+   */
+  static bool is_client_var(std::string_view name) {
+    auto starts = [&](std::string_view prefix) {
+      return name.size() > prefix.size() && boost::istarts_with(name, prefix);
+    };
+    return starts("SUNSHINE_CLIENT_"sv) || starts("APOLLO_CLIENT_"sv);
+  }
+
+  /**
+   * @brief Fill in $(SUNSHINE_CLIENT_*) and $(APOLLO_CLIENT_*) references left in a command when
+   * the app list was loaded, from the stream's environment. Other text is left alone.
+   */
+  static std::string expand_client_vars(const std::string &cmd, boost::process::v1::environment &env) {
+    std::string out;
+    size_t pos = 0;
+    while (true) {
+      auto start = cmd.find("$(", pos);
+      if (start == std::string::npos) {
+        break;
+      }
+      auto end = cmd.find(')', start + 2);
+      if (end == std::string::npos) {
+        break;
+      }
+      auto name = cmd.substr(start + 2, end - start - 2);
+      out.append(cmd, pos, start - pos);
+      if (is_client_var(name)) {
+        auto it = std::find_if(env.begin(), env.end(), [&](const auto &e) {
+          return boost::iequals(e.get_name(), name);
+        });
+        out += it != env.end() ? it->to_string() : "";
+      } else {
+        out.append(cmd, start, end - start + 1);
+      }
+      pos = end + 1;
+    }
+    out.append(cmd, pos, std::string::npos);
+    return out;
+  }
+
   int proc_t::execute(const ctx_t& app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     if (_app_id == input_only_app_id) {
       terminate(false, false);
@@ -453,8 +496,9 @@ namespace proc {
       boost::filesystem::path working_dir = _app.working_dir.empty() ?
                                               find_working_directory(cmd.do_cmd, _env) :
                                               boost::filesystem::path(_app.working_dir);
-      BOOST_LOG(info) << "Executing Do Cmd: ["sv << cmd.do_cmd << "] elevated: " << cmd.elevated;
-      auto child = platf::run_command(cmd.elevated, true, cmd.do_cmd, working_dir, _env, _pipe.get(), ec, nullptr);
+      auto do_cmd = expand_client_vars(cmd.do_cmd, _env);
+      BOOST_LOG(info) << "Executing Do Cmd: ["sv << do_cmd << "] elevated: " << cmd.elevated;
+      auto child = platf::run_command(cmd.elevated, true, do_cmd, working_dir, _env, _pipe.get(), ec, nullptr);
 
       if (ec) {
         BOOST_LOG(error) << "Couldn't run ["sv << cmd.do_cmd << "]: System: "sv << ec.message();
@@ -480,8 +524,9 @@ namespace proc {
       boost::filesystem::path working_dir = _app.working_dir.empty() ?
                                               find_working_directory(cmd, _env) :
                                               boost::filesystem::path(_app.working_dir);
-      BOOST_LOG(info) << "Spawning ["sv << cmd << "] in ["sv << working_dir << ']';
-      auto child = platf::run_command(_app.elevated, true, cmd, working_dir, _env, _pipe.get(), ec, nullptr);
+      auto detached_cmd = expand_client_vars(cmd, _env);
+      BOOST_LOG(info) << "Spawning ["sv << detached_cmd << "] in ["sv << working_dir << ']';
+      auto child = platf::run_command(_app.elevated, true, detached_cmd, working_dir, _env, _pipe.get(), ec, nullptr);
       if (ec) {
         BOOST_LOG(warning) << "Couldn't spawn ["sv << cmd << "]: System: "sv << ec.message();
       } else {
@@ -496,10 +541,11 @@ namespace proc {
       boost::filesystem::path working_dir = _app.working_dir.empty() ?
                                               find_working_directory(_app.cmd, _env) :
                                               boost::filesystem::path(_app.working_dir);
-      BOOST_LOG(info) << "Executing: ["sv << _app.cmd << "] in ["sv << working_dir << ']';
-      _process = platf::run_command(_app.elevated, true, _app.cmd, working_dir, _env, _pipe.get(), ec, &_process_group);
+      auto app_cmd = expand_client_vars(_app.cmd, _env);
+      BOOST_LOG(info) << "Executing: ["sv << app_cmd << "] in ["sv << working_dir << ']';
+      _process = platf::run_command(_app.elevated, true, app_cmd, working_dir, _env, _pipe.get(), ec, &_process_group);
       if (ec) {
-        BOOST_LOG(warning) << "Couldn't run ["sv << _app.cmd << "]: System: "sv << ec.message();
+        BOOST_LOG(warning) << "Couldn't run ["sv << app_cmd << "]: System: "sv << ec.message();
         return -1;
       }
     }
@@ -634,8 +680,9 @@ namespace proc {
           boost::filesystem::path working_dir = app_working_dir.empty() ?
                                                   find_working_directory(cmd.do_cmd, _env) :
                                                   boost::filesystem::path(app_working_dir);
-          BOOST_LOG(info) << "Executing Resume Cmd: ["sv << cmd.do_cmd << "] elevated: " << cmd.elevated;
-          auto child = platf::run_command(cmd.elevated, true, cmd.do_cmd, working_dir, _env, nullptr, ec, nullptr);
+          auto do_cmd = expand_client_vars(cmd.do_cmd, _env);
+          BOOST_LOG(info) << "Executing Resume Cmd: ["sv << do_cmd << "] elevated: " << cmd.elevated;
+          auto child = platf::run_command(cmd.elevated, true, do_cmd, working_dir, _env, nullptr, ec, nullptr);
 
           if (ec) {
             BOOST_LOG(error) << "Couldn't run ["sv << cmd.do_cmd << "]: System: "sv << ec.message();
@@ -688,8 +735,9 @@ namespace proc {
           boost::filesystem::path working_dir = app_working_dir.empty() ?
                                                   find_working_directory(cmd.undo_cmd, _env) :
                                                   boost::filesystem::path(app_working_dir);
-          BOOST_LOG(info) << "Executing Pause Cmd: ["sv << cmd.undo_cmd << "] elevated: " << cmd.elevated;
-          auto child = platf::run_command(cmd.elevated, true, cmd.undo_cmd, working_dir, _env, nullptr, ec, nullptr);
+          auto undo_cmd = expand_client_vars(cmd.undo_cmd, _env);
+          BOOST_LOG(info) << "Executing Pause Cmd: ["sv << undo_cmd << "] elevated: " << cmd.elevated;
+          auto child = platf::run_command(cmd.elevated, true, undo_cmd, working_dir, _env, nullptr, ec, nullptr);
 
           if (ec) {
             BOOST_LOG(error) << "Couldn't run ["sv << cmd.undo_cmd << "]: System: "sv << ec.message();
@@ -737,8 +785,9 @@ namespace proc {
       boost::filesystem::path working_dir = _app.working_dir.empty() ?
                                               find_working_directory(cmd.undo_cmd, _env) :
                                               boost::filesystem::path(_app.working_dir);
-      BOOST_LOG(info) << "Executing Undo Cmd: ["sv << cmd.undo_cmd << ']';
-      auto child = platf::run_command(cmd.elevated, true, cmd.undo_cmd, working_dir, _env, _pipe.get(), ec, nullptr);
+      auto undo_cmd = expand_client_vars(cmd.undo_cmd, _env);
+      BOOST_LOG(info) << "Executing Undo Cmd: ["sv << undo_cmd << ']';
+      auto child = platf::run_command(cmd.elevated, true, undo_cmd, working_dir, _env, _pipe.get(), ec, nullptr);
 
       if (ec) {
         BOOST_LOG(warning) << "System: "sv << ec.message();
@@ -929,7 +978,12 @@ namespace proc {
               }
 #endif
 
-              ss << env[var_name].to_string();
+              if (is_client_var(var_name) && env.find(var_name) == env.end()) {
+                // Set per stream: keep the reference and fill it in at launch.
+                ss << "$(" << var_name << ')';
+              } else {
+                ss << env[var_name].to_string();
+              }
 
               pos = var_end + 1;
               next = var_end;

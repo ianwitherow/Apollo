@@ -56,7 +56,27 @@ with a long settings form. Proposal, to agree before building:
 ## Status
 
 - [x] Fork + clone, `overhaul` branch
-- [ ] Build environment (waiting on the go-ahead to install MSYS2)
-- [ ] Section 1 fixes
-- [ ] Section 2 auth + CLI
+- [x] Build environment: MSYS2 UCRT64 in `D:\msys64` (GCC 16, CMake 4.5, OpenSSL 4), Node 22 from
+  nvm. `scripts/build-fork.sh`. Needed three fixes to build on current packages: Boost.Locale vs
+  CMake 4.5, OpenSSL 4 const/opaque types, and an upstream commit reading a nonexistent
+  `config_t::profile`.
+- [x] 1.1 `new_client_perm` = play (default) | full | view; refusals logged with the fix
+- [x] 1.2 CCD primary display; `virtual_display_primary` (default on) makes it primary for the
+  stream and restores the old primary before the virtual display goes. *Needs a real stream to test.*
+- [x] 1.3 Watchdog on the pairing/launch servers: if a server's thread stops running queued work for
+  2 minutes, log which request it was stuck in and restart Apollo. (Not multi-threading the servers:
+  the handlers share state and were written for one thread.) No false trigger in a test run.
+- [x] 1.4 The service moves a session that Remote Desktop left behind back to the console when
+  nobody is signed in there (`rdp_reattach_console`, default on). "Switch user" sessions are left
+  alone. *Needs the fork's service installed to test.*
+- [x] 1.5 `$(APOLLO_CLIENT_WIDTH)` and the other per-stream variables now work in app commands:
+  they were expanded when the app list loaded, before any stream existed. Tested.
+- [x] Also: a custom `file_apps` path gets seeded with the default list.
+- [x] 2 `web_ui_auth` = password | lan (no `off`: the internet always needs the password);
+  "Don't use a password" on the welcome page; `/api/auth-mode`; `api_token` (SYSTEM, Admins,
+  interactive users) accepted from this PC only.
+- [x] 2 `apollo` CLI: status, pair, otp, clients (set/allow/deny/rename/disconnect/unpair), apps
+  (launch/close), config, auth, logs -f, restart, doctor, service. Not yet: `apps add/edit/rm/cover`.
+- [ ] Install the fork in place of the stock Apollo (then remove the PowerShell primary-display
+  prep command and the reconnect scheduled task, which the fork replaces)
 - [ ] Section 3 UI (design first)

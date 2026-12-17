@@ -141,6 +141,45 @@ namespace nvhttp {
   using https_server_t = SunshineHTTPSServer;
   using http_server_t = SimpleWeb::Server<SimpleWeb::HTTP>;
 
+  /// The request a server's thread is handling, for the watchdog's report when it gets stuck.
+  struct handler_tracker_t {
+    std::mutex mutex;
+    bool busy = false;
+    std::string path;
+    std::chrono::steady_clock::time_point since;
+  };
+
+  /// Wrap every handler registered on `server` so `tracker` knows what is running.
+  template<class Server>
+  void track_handlers(Server &server, handler_tracker_t &tracker) {
+    auto wrap = [&tracker](auto &handler) {
+      if (!handler) {
+        return;
+      }
+      handler = [&tracker, inner = handler](auto response, auto request) {
+        {
+          std::lock_guard lock(tracker.mutex);
+          tracker.busy = true;
+          tracker.path = request->path;
+          tracker.since = std::chrono::steady_clock::now();
+        }
+        auto done = util::fail_guard([&tracker]() {
+          std::lock_guard lock(tracker.mutex);
+          tracker.busy = false;
+        });
+        inner(response, request);
+      };
+    };
+    for (auto &[pattern, methods] : server.resource) {
+      for (auto &[method, handler] : methods) {
+        wrap(handler);
+      }
+    }
+    for (auto &[method, handler] : server.default_resource) {
+      wrap(handler);
+    }
+  }
+
   struct conf_intern_t {
     std::string servercert;
     std::string pkey;
@@ -1743,6 +1782,64 @@ namespace nvhttp {
     http_server.config.address = net::af_to_any_address_string(address_family);
     http_server.config.port = port_http;
 
+    // Each server answers every request on one thread, so a handler that never returns
+    // (a launch stuck in a prep command, say) leaves Moonlight timing out on everything,
+    // pairing included, until Apollo restarts. Track the request being handled, and have a
+    // watchdog check that each server's thread still runs queued work.
+    handler_tracker_t https_tracker, http_tracker;
+    track_handlers(https_server, https_tracker);
+    track_handlers(http_server, http_tracker);
+    https_server.io_service = std::make_shared<SimpleWeb::io_context>();
+    http_server.io_service = std::make_shared<SimpleWeb::io_context>();
+
+    std::atomic<bool> stop_watchdog {false};
+    std::thread watchdog {[&]() {
+      using clock = std::chrono::steady_clock;
+      constexpr auto stuck_limit = 120s;
+      auto https_beat = std::make_shared<std::atomic<clock::rep>>(clock::now().time_since_epoch().count());
+      auto http_beat = std::make_shared<std::atomic<clock::rep>>(clock::now().time_since_epoch().count());
+
+      while (!stop_watchdog) {
+        auto waited_from = clock::now();
+        if (shutdown_event->view(5s) || stop_watchdog) {
+          break;
+        }
+        if (clock::now() - waited_from < 1s) {
+          std::this_thread::sleep_for(1s);  // the event was stopped; don't spin
+        }
+
+        // Each beat only lands if the server's thread gets to it.
+        boost::asio::post(*https_server.io_service, [https_beat]() {
+          *https_beat = clock::now().time_since_epoch().count();
+        });
+        boost::asio::post(*http_server.io_service, [http_beat]() {
+          *http_beat = clock::now().time_since_epoch().count();
+        });
+
+        auto check = [&](const char *name, auto &beat, handler_tracker_t &tracker) {
+          auto silent = clock::now() - clock::time_point(clock::duration(beat->load()));
+          if (silent < stuck_limit) {
+            return false;
+          }
+          std::string what = "outside a request";
+          {
+            std::lock_guard lock(tracker.mutex);
+            if (tracker.busy) {
+              auto secs = std::chrono::duration_cast<std::chrono::seconds>(clock::now() - tracker.since).count();
+              what = "in " + tracker.path + " for " + std::to_string(secs) + "s";
+            }
+          }
+          BOOST_LOG(error) << "The " << name << " server has been stuck " << what
+                           << "; Moonlight can't pair, list or launch until it recovers. Restarting Apollo.";
+          return true;
+        };
+        if (check("HTTPS", https_beat, https_tracker) || check("HTTP", http_beat, http_tracker)) {
+          platf::restart();
+          break;
+        }
+      }
+    }};
+
     auto accept_and_run = [&](auto *http_server) {
       try {
         http_server->start();
@@ -1762,6 +1859,9 @@ namespace nvhttp {
 
     // Wait for any event
     shutdown_event->view();
+
+    stop_watchdog = true;
+    watchdog.join();
 
     map_id_sess.clear();
 
