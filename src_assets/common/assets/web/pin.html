@@ -45,18 +45,12 @@
             Pick what each one may do.
           </p>
         </div>
-        <form class="a-row" style="align-items: flex-end" aria-label="Pair a device" @submit.prevent="pair">
-          <div class="a-field">
-            <label for="pin">PIN from Moonlight</label>
-            <input id="pin" class="a-input pin" v-model="pin" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off" required pattern="\d{4}" ref="pinInput">
-          </div>
-          <div class="a-field">
-            <label for="pname">Name</label>
-            <input id="pname" class="a-input" v-model="pinName" placeholder="Living room TV" style="width: 190px">
-          </div>
-          <button class="a-btn primary" :disabled="pairing">Pair</button>
-        </form>
       </header>
+
+      <section class="a-card" aria-labelledby="pair-h">
+        <h2 id="pair-h" class="a-h2">Pair a device</h2>
+        <pair-box :perm-label="newPermLabel" @paired="onPaired"></pair-box>
+      </section>
 
       <details class="a-more" :open="otpOpen" @toggle="otpOpen = $event.target.open">
         <summary>Pair with a passphrase instead (Artemis on Android)</summary>
@@ -88,7 +82,7 @@
       <div class="a-alert" v-if="!loaded"><div class="a-spinner"></div><span>Loading devices…</span></div>
       <div class="a-card" v-else-if="!clients.length">
         <h2 class="a-h2">No devices yet</h2>
-        <p class="a-muted" style="margin: 0">In Moonlight, add this PC. It shows a 4-digit PIN: type it above and press Pair.</p>
+        <p class="a-muted" style="margin: 0">In Moonlight, add this PC. It shows a 4-digit PIN, and the device appears above with a box for it.</p>
       </div>
 
       <div class="a-table-wrap" v-else>
@@ -213,7 +207,8 @@
   import { createApp } from 'vue'
   import { initApp } from './init'
   import AppShell from './shell/AppShell.vue'
-  import { api, status, isLocalHost } from './shell/api.js'
+  import PairBox from './shell/PairBox.vue'
+  import { api, status, isLocalHost, pollStatus } from './shell/api.js'
   import { toast, toastError, ask } from './shell/ui.js'
   import { P, ALL, PRESETS, GROUPS, presetOf, summarize, has, implied, playProblem } from './shell/perms.js'
 
@@ -221,7 +216,7 @@
   let qr = null
 
   const app = createApp({
-    components: { AppShell },
+    components: { AppShell, PairBox },
     data() {
       return {
         PRESETS, GROUPS,
@@ -231,9 +226,6 @@
         platform: '',
         editing: null,
         form: null,
-        pin: '',
-        pinName: '',
-        pairing: false,
         otpOpen: location.hash === '#OTP',
         otpPass: '',
         otpName: '',
@@ -246,6 +238,7 @@
     computed: {
       streamingCount() { return this.clients.filter(c => c.connected).length },
       newPerm() { return status.data?.new_client_perm || 'play' },
+      newPermLabel() { return PRESETS.find(p => p.id === this.newPerm)?.label || this.newPerm },
       deepLink() {
         if (!this.otp || !this.hostAddr) return ''
         return encodeURI(`art://${this.hostAddr}:${this.hostPort}?pin=${this.otp}&passphrase=${this.otpPass}&name=${this.hostName}`)
@@ -253,6 +246,7 @@
     },
     created() {
       this.load()
+      pollStatus(3000)
       setInterval(() => { if (document.visibilityState === 'visible' && !this.editing) this.load() }, 10000)
     },
     methods: {
@@ -366,21 +360,8 @@
           toast('Unpaired every device')
         } catch (e) { toastError(e) } finally { this.load() }
       },
-      async pair() {
-        this.pairing = true
-        const name = this.pinName.trim()
-        try {
-          await api.post('./api/pin', { pin: this.pin.trim(), name })
-          const label = PRESETS.find(p => p.id === this.newPerm)?.label || this.newPerm
-          toast(`Paired ${name || 'the device'}. It can: ${label}. Change it below if needed.`)
-          this.pin = ''
-          this.pinName = ''
-          setTimeout(() => this.load(), 1000)
-        } catch (e) {
-          toastError(new Error("Pairing didn't work. Check the PIN is the one Moonlight shows right now, and try again."))
-        } finally {
-          this.pairing = false
-        }
+      onPaired() {
+        setTimeout(() => this.load(), 500)
       },
       async requestOTP() {
         try {

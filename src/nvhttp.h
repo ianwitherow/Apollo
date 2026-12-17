@@ -8,7 +8,14 @@
 // standard includes
 #include <string>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <list>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <vector>
 
 // lib includes
 #include <boost/property_tree/ptree.hpp>
@@ -100,6 +107,35 @@ namespace nvhttp {
     CLIENTPAIRINGSECRET  ///< Sunshine is in the client pairing secret phase
   };
 
+  /**
+   * @brief Maximum number of pairing sessions retained at one time.
+   */
+  constexpr std::size_t MAX_PENDING_PAIRING_SESSIONS = 32;
+
+  /**
+   * @brief Number of hexadecimal characters in an operator approval identifier.
+   */
+  constexpr std::size_t PAIRING_ID_SIZE = 32;
+
+  /**
+   * @brief Maximum number of bytes accepted for an operator-supplied paired-client name.
+   */
+  constexpr std::size_t MAX_PAIRING_CLIENT_NAME_SIZE = 128;
+
+  /**
+   * @brief Lifetime of an incomplete pairing session.
+   */
+  constexpr auto PAIRING_SESSION_TIMEOUT = std::chrono::minutes {5};
+
+  /**
+   * @brief Shared result used to return the completed pairing outcome to a PIN submitter.
+   */
+  struct pairing_completion_t {
+    std::condition_variable condition;  ///< Wakes the REST request when pairing finishes.
+    std::mutex mutex;  ///< Protects the completion result.
+    std::optional<bool> result;  ///< Final pairing result, or no value while the handshake is pending.
+  };
+
   struct pair_session_t {
     struct {
       std::string uniqueID = {};
@@ -112,6 +148,7 @@ namespace nvhttp {
 
     std::string serversecret = {};
     std::string serverchallenge = {};
+    std::shared_ptr<pairing_completion_t> completion = std::make_shared<pairing_completion_t>();  ///< Result shared with the REST request waiting for the handshake.
 
     struct {
       util::Either<
@@ -119,13 +156,51 @@ namespace nvhttp {
         std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Response>>
         response;
       std::string salt = {};
+      std::string id = {};  ///< Unguessable identifier used by the web UI to approve this session.
+      std::string device_name = {};  ///< Untrusted device name reported by the pairing client.
+      std::string address = {};  ///< Network address from which the pairing request originated.
+      std::chrono::steady_clock::time_point expires_at = std::chrono::steady_clock::time_point::max();  ///< Deadline for completing this pairing session.
     } async_insert_pin;
 
     /**
      * @brief used as a security measure to prevent out of order calls
      */
     PAIR_PHASE last_phase = PAIR_PHASE::NONE;
+    bool failed = false;  ///< Whether protocol validation failed and the session must be removed.
   };
+
+  /**
+   * @brief Operator-visible context for a pairing request awaiting PIN approval.
+   */
+  struct pending_pairing_t {
+    std::string id;  ///< Unguessable approval identifier.
+    std::string name;  ///< Untrusted device name reported by the pairing client.
+    std::string address;  ///< Network address from which the request originated.
+  };
+
+  /**
+   * @brief Result of inserting a new pairing session into bounded pending storage.
+   */
+  enum class pair_session_insert_e {
+    ADDED,  ///< The session was inserted successfully.
+    ALREADY_EXISTS,  ///< A session with the same client unique ID is already active.
+    FULL  ///< The bounded session store has reached its limit.
+  };
+
+  bool is_valid_pairing_id(std::string_view pairing_id);
+  bool is_valid_pairing_pin(std::string_view pin);
+  bool is_valid_pairing_name(std::string_view name);
+
+  /**
+   * @brief List pairing requests that are waiting for operator PIN approval, oldest first.
+   */
+  std::vector<pending_pairing_t> get_pending_pairings();
+
+  /**
+   * @brief Cancel a pairing request that is waiting for operator approval.
+   * @return `true` if the pending request was found and cancelled.
+   */
+  bool cancel_pairing(std::string_view pairing_id);
 
   /**
    * @brief removes the temporary pairing session
@@ -185,15 +260,14 @@ namespace nvhttp {
   void clientpairingsecret(pair_session_t &sess, boost::property_tree::ptree &tree, const std::string &client_pairing_secret);
 
   /**
-   * @brief Compare the user supplied pin to the Moonlight pin.
+   * @brief Apply the user supplied PIN to the explicitly selected pairing request and wait for
+   * the handshake to finish.
+   * @param pairing_id Unguessable identifier of the pairing request to approve.
    * @param pin The user supplied pin.
-   * @param name The user supplied name.
-   * @return `true` if the pin is correct, `false` otherwise.
-   * @examples
-   * bool pin_status = nvhttp::pin("1234", "laptop");
-   * @examples_end
+   * @param name The user supplied name; empty keeps the name the device reported.
+   * @return `true` if the device finished pairing, `false` otherwise.
    */
-  bool pin(std::string pin, std::string name);
+  bool pin(std::string_view pairing_id, const std::string &pin, std::string name);
 
   std::string request_otp(const std::string& passphrase, const std::string& deviceName);
 

@@ -1382,6 +1382,10 @@ namespace confighttp {
     out["sessions"] = sessions;
     out["pairing_servers_silence"] = nvhttp::pairing_servers_silence();
     out["events"] = events::recent();
+    out["pending_pairings"] = nlohmann::json::array();
+    for (const auto &pairing : nvhttp::get_pending_pairings()) {
+      out["pending_pairings"].push_back({{"id", pairing.id}, {"name", pairing.name}, {"address", pairing.address}});
+    }
 
 #ifdef _WIN32
     out["vdisplay_status"] = (int) proc::vDisplayDriverStatus;
@@ -1543,12 +1547,17 @@ namespace confighttp {
    * The body for the POST request should be JSON serialized in the following format:
    * @code{.json}
    * {
+   *   "pairing_id": "<id from GET /api/pin>",
    *   "pin": "<pin>",
-   *   "name": "Friendly Client Name"
+   *   "name": "Friendly Client Name (optional: empty keeps the name the device reported)"
    * }
    * @endcode
    *
-   * @api_examples{/api/pin| POST| {"pin":"1234","name":"My PC"}}
+   * Answers once the device has finished pairing: `status` is true only if it did.
+   * The PIN goes to the request named by `pairing_id` (GHSA-36ff-frg7-492f), never to whichever
+   * request happens to be waiting.
+   *
+   * @api_examples{/api/pin| POST| {"pairing_id":"0123456789abcdef0123456789abcdef","pin":"1234","name":"My PC"}}
    */
   void savePin(resp_https_t response, req_https_t request) {
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
@@ -1562,12 +1571,73 @@ namespace confighttp {
       ss << request->content.rdbuf();
       nlohmann::json input_tree = nlohmann::json::parse(ss.str());
       nlohmann::json output_tree;
+      std::string pairing_id = input_tree.value("pairing_id", "");
       std::string pin = input_tree.value("pin", "");
       std::string name = input_tree.value("name", "");
-      output_tree["status"] = nvhttp::pin(pin, name);
+      if (!nvhttp::is_valid_pairing_id(pairing_id)) {
+        bad_request(response, request, "Pick the device to pair: pairing_id must be one of the ids from GET /api/pin");
+        return;
+      }
+      if (!nvhttp::is_valid_pairing_pin(pin)) {
+        bad_request(response, request, "The PIN is the 4 digits Moonlight shows");
+        return;
+      }
+      if (!name.empty() && !nvhttp::is_valid_pairing_name(name)) {
+        bad_request(response, request, "The name can be at most 128 bytes");
+        return;
+      }
+      output_tree["status"] = nvhttp::pin(pairing_id, pin, name);
       send_response(response, output_tree);
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "SavePin: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
+   * @brief List the pairing requests waiting for a PIN: {"pairings": [{id, name, address}]}, oldest first.
+   * @api_examples{/api/pin| GET| null}
+   */
+  void getPendingPairings(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    nlohmann::json output_tree;
+    output_tree["pairings"] = nlohmann::json::array();
+    for (const auto &pairing : nvhttp::get_pending_pairings()) {
+      output_tree["pairings"].push_back({{"id", pairing.id}, {"name", pairing.name}, {"address", pairing.address}});
+    }
+    send_response(response, output_tree);
+  }
+
+  /**
+   * @brief Turn down a pairing request: body {"pairing_id": "..."}.
+   * @api_examples{/api/pin| DELETE| {"pairing_id":"0123456789abcdef0123456789abcdef"}}
+   */
+  void cancelPairing(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    try {
+      std::stringstream ss;
+      ss << request->content.rdbuf();
+      nlohmann::json input_tree = nlohmann::json::parse(ss.str());
+      std::string pairing_id = input_tree.value("pairing_id", "");
+      if (!nvhttp::is_valid_pairing_id(pairing_id)) {
+        bad_request(response, request, "pairing_id must be one of the ids from GET /api/pin");
+        return;
+      }
+      nlohmann::json output_tree;
+      output_tree["status"] = nvhttp::cancel_pairing(pairing_id);
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "CancelPairing: "sv << e.what();
       bad_request(response, request, e.what());
     }
   }
@@ -1806,6 +1876,8 @@ namespace confighttp {
     server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
     server.resource["^/api/login"]["POST"] = login;
     server.resource["^/api/pin$"]["POST"] = savePin;
+    server.resource["^/api/pin$"]["GET"] = getPendingPairings;
+    server.resource["^/api/pin$"]["DELETE"] = cancelPairing;
     server.resource["^/api/otp$"]["POST"] = getOTP;
     server.resource["^/api/apps$"]["GET"] = getApps;
     server.resource["^/api/apps$"]["POST"] = saveApp;

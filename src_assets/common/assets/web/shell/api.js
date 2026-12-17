@@ -41,6 +41,7 @@ async function request(method, path, body) {
 export const api = {
   get: (path) => request('GET', path),
   post: (path, body) => request('POST', path, body),
+  del: (path, body) => request('DELETE', path, body),
   text: async (path) => {
     const r = await fetch(path, { credentials: 'include' })
     if (!r.ok) throw new Error(`${path} failed (HTTP ${r.status})`)

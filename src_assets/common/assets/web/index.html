@@ -84,18 +84,7 @@
         <!-- Pair -->
         <section class="a-card" aria-labelledby="pair-h">
           <h2 id="pair-h" class="a-h2">Pair a device</h2>
-          <p class="a-muted" style="margin: 0">Add this PC in Moonlight, then type the 4 digits it shows.</p>
-          <form class="a-row" style="align-items: flex-end" @submit.prevent="pair">
-            <div class="a-field">
-              <label for="pin">PIN</label>
-              <input id="pin" class="a-input pin" v-model="pin" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off" required pattern="\d{4}">
-            </div>
-            <div class="a-field" style="flex: 1 1 160px">
-              <label for="pname">Name</label>
-              <input id="pname" class="a-input" v-model="pinName" placeholder="Living room TV">
-            </div>
-            <button class="a-btn primary" :disabled="pairing">Pair</button>
-          </form>
+          <pair-box :perm-label="presetLabel(s?.new_client_perm || 'play')" @paired="loadClients"></pair-box>
           <div class="a-faint" v-if="s">
             New devices can: <strong style="color: var(--text); font-weight: 600">{{ presetLabel(s.new_client_perm) }}</strong>
             ({{ presetSummary(s.new_client_perm) }}) · <a href="./config#network">change</a>
@@ -142,21 +131,19 @@
   import { createApp } from 'vue'
   import { initApp } from './init'
   import AppShell from './shell/AppShell.vue'
+  import PairBox from './shell/PairBox.vue'
   import { api, status, pollStatus, refreshStatus, formatTime, restartAndReload } from './shell/api.js'
   import { toast, toastError, ask } from './shell/ui.js'
   import { PRESETS, playProblem } from './shell/perms.js'
 
   const app = createApp({
-    components: { AppShell },
+    components: { AppShell, PairBox },
     data() {
       return {
         status,
         clients: [],
         clientsLoaded: false,
         fatal: [],
-        pin: '',
-        pinName: '',
-        pairing: false,
         busy: false,
         now: Date.now(),
       }
@@ -236,21 +223,6 @@
             .map(l => l.replace(/^\[[^\]]*\]: Fatal: /, ''))
             .slice(-5)
         } catch (e) { /* ignore */ }
-      },
-      async pair() {
-        this.pairing = true
-        const name = this.pinName.trim()
-        try {
-          await api.post('./api/pin', { pin: this.pin.trim(), name })
-          toast(`Paired ${name || 'the device'}. It can: ${this.presetLabel(this.s?.new_client_perm || 'play')}.`)
-          this.pin = ''
-          this.pinName = ''
-          setTimeout(() => this.loadClients(), 1000)
-        } catch (e) {
-          toastError(new Error("Pairing didn't work. Check the PIN is the one Moonlight shows right now, and try again."))
-        } finally {
-          this.pairing = false
-        }
       },
       async quitApp() {
         const name = this.s?.app?.name

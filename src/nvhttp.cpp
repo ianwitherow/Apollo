@@ -6,8 +6,11 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <string>
@@ -202,6 +205,7 @@ namespace nvhttp {
 
   // uniqueID, session
   std::unordered_map<std::string, pair_session_t> map_id_sess;
+  std::recursive_mutex map_id_sess_mutex;  ///< Guards map_id_sess: the pairing servers and the web UI all use it.
   client_t client_root;
   std::atomic<uint32_t> session_id_counter;
 
@@ -524,15 +528,203 @@ namespace nvhttp {
     return launch_session;
   }
 
+  // Pairing sessions. Ported from LizardByte/Sunshine (GHSA-36ff-frg7-492f and follow-ups): the
+  // operator's PIN goes to the request they picked by its id, not to whichever request the map
+  // returns first; sessions are bounded, expire, are locked, and are only erased by the code that
+  // owns the iterator (fail_pair() marks them failed instead of erasing under a caller).
+
+  /**
+   * @brief Write a completed response to the client waiting for PIN approval.
+   * @return `true` when a live response was available.
+   */
+  bool write_pairing_response(pair_session_t &sess, const pt::ptree &tree) {
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+
+    auto &response = sess.async_insert_pin.response;
+    if (response.has_left() && response.left()) {
+      response.left()->close_connection_after_response = true;
+      response.left()->write(data.str());
+    } else if (response.has_right() && response.right()) {
+      response.right()->close_connection_after_response = true;
+      response.right()->write(data.str());
+    } else {
+      return false;
+    }
+
+    response = std::decay_t<decltype(response.left())>();
+    return true;
+  }
+
+  /**
+   * @brief Publish the final result of a pairing handshake to whoever submitted the PIN.
+   */
+  void complete_pairing(pair_session_t &sess, const bool success) {
+    {
+      std::lock_guard lock {sess.completion->mutex};
+      if (sess.completion->result.has_value()) {
+        return;
+      }
+      sess.completion->result = success;
+    }
+    sess.completion->condition.notify_all();
+  }
+
+  /**
+   * @brief Expire stale pairing sessions. Call with map_id_sess_mutex held.
+   */
+  void expire_pair_sessions_unlocked(const std::chrono::steady_clock::time_point now) {
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
+      if (it->second.async_insert_pin.expires_at > now) {
+        ++it;
+        continue;
+      }
+
+      pt::ptree tree;
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_code", 408);
+      tree.put("root.<xmlattr>.status_message", "Pairing session expired");
+      write_pairing_response(it->second, tree);
+      complete_pairing(it->second, false);
+      it = map_id_sess.erase(it);
+    }
+  }
+
+  pair_session_insert_e insert_pair_session(pair_session_t sess, std::string &pairing_id) {
+    std::scoped_lock lock {map_id_sess_mutex};
+    const auto now = std::chrono::steady_clock::now();
+    expire_pair_sessions_unlocked(now);
+    pairing_id.clear();
+
+    if (map_id_sess.contains(sess.client.uniqueID)) {
+      return pair_session_insert_e::ALREADY_EXISTS;
+    }
+    if (map_id_sess.size() >= MAX_PENDING_PAIRING_SESSIONS) {
+      return pair_session_insert_e::FULL;
+    }
+
+    do {
+      pairing_id = util::hex_vec(crypto::rand(PAIRING_ID_SIZE / 2), true);
+    } while (std::ranges::any_of(map_id_sess, [&](const auto &entry) {
+      return entry.second.async_insert_pin.id == pairing_id;
+    }));
+
+    sess.async_insert_pin.id = pairing_id;
+    sess.async_insert_pin.expires_at = now + PAIRING_SESSION_TIMEOUT;
+    map_id_sess.try_emplace(sess.client.uniqueID, std::move(sess));
+    return pair_session_insert_e::ADDED;
+  }
+
+  /**
+   * @brief Drop an earlier session with this unique ID that a retry should replace: one abandoned
+   * mid-handshake (Sunshine c33f3b46), or, a fork addition, one still waiting for a PIN that came
+   * from the same address. Many Moonlight clients send the same fixed unique ID, so without the
+   * second case a retry on the same device would be refused until the first request expired.
+   */
+  bool evict_replaced_pair_session(const std::string &unique_id, const std::string &address) {
+    std::scoped_lock lock {map_id_sess_mutex};
+    const auto sess_it = map_id_sess.find(unique_id);
+    if (sess_it == map_id_sess.end()) {
+      return false;
+    }
+    auto &old = sess_it->second;
+    if (old.last_phase == PAIR_PHASE::NONE && old.async_insert_pin.address != address) {
+      return false;
+    }
+
+    pt::ptree tree;
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", 400);
+    tree.put("root.<xmlattr>.status_message", "Replaced by a newer pairing request");
+    write_pairing_response(old, tree);
+    complete_pairing(old, false);
+    map_id_sess.erase(sess_it);
+    return true;
+  }
+
+  bool is_valid_pairing_id(const std::string_view pairing_id) {
+    return pairing_id.size() == PAIRING_ID_SIZE && std::ranges::all_of(pairing_id, [](const char character) {
+             return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F');
+           });
+  }
+
+  bool is_valid_pairing_pin(const std::string_view pin) {
+    return pin.size() == 4 && std::ranges::all_of(pin, [](const char character) {
+             return character >= '0' && character <= '9';
+           });
+  }
+
+  bool is_valid_pairing_name(const std::string_view name) {
+    return !name.empty() && name.size() <= MAX_PAIRING_CLIENT_NAME_SIZE;
+  }
+
+  std::vector<pending_pairing_t> get_pending_pairings() {
+    std::scoped_lock lock {map_id_sess_mutex};
+    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
+
+    std::vector<const pair_session_t *> pending_sessions;
+    pending_sessions.reserve(map_id_sess.size());
+    for (const auto &[_, sess] : map_id_sess) {
+      if (sess.last_phase == PAIR_PHASE::NONE && (sess.async_insert_pin.response.has_left() || sess.async_insert_pin.response.has_right())) {
+        pending_sessions.push_back(&sess);
+      }
+    }
+    std::ranges::sort(pending_sessions, {}, [](const pair_session_t *sess) {
+      return sess->async_insert_pin.expires_at;
+    });
+
+    std::vector<pending_pairing_t> result;
+    result.reserve(pending_sessions.size());
+    for (const auto *sess : pending_sessions) {
+      result.push_back({
+        .id = sess->async_insert_pin.id,
+        .name = sess->async_insert_pin.device_name,
+        .address = sess->async_insert_pin.address,
+      });
+    }
+    return result;
+  }
+
+  bool cancel_pairing(const std::string_view pairing_id) {
+    if (!is_valid_pairing_id(pairing_id)) {
+      return false;
+    }
+
+    std::scoped_lock lock {map_id_sess_mutex};
+    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
+
+    const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
+      return entry.second.last_phase == PAIR_PHASE::NONE && entry.second.async_insert_pin.id == pairing_id;
+    });
+    if (sess_it == map_id_sess.end()) {
+      return false;
+    }
+
+    pt::ptree tree;
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", 400);
+    tree.put("root.<xmlattr>.status_message", "Pairing request cancelled by operator");
+    write_pairing_response(sess_it->second, tree);
+    complete_pairing(sess_it->second, false);
+    map_id_sess.erase(sess_it);
+    return true;
+  }
+
   void remove_session(const pair_session_t &sess) {
-    map_id_sess.erase(sess.client.uniqueID);
+    std::scoped_lock lock {map_id_sess_mutex};
+    if (const auto sess_it = map_id_sess.find(sess.client.uniqueID); sess_it != map_id_sess.end()) {
+      complete_pairing(sess_it->second, false);
+      map_id_sess.erase(sess_it);
+    }
   }
 
   void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
     tree.put("root.paired", 0);
     tree.put("root.<xmlattr>.status_code", 400);
     tree.put("root.<xmlattr>.status_message", status_msg);
-    remove_session(sess);  // Security measure, delete the session when something went wrong and force a re-pair
+    // The caller erases the session (it owns the iterator); erasing here left callers using freed memory.
+    sess.failed = true;
+    complete_pairing(sess, false);
     BOOST_LOG(warning) << "Pair attempt failed due to " << status_msg;
   }
 
@@ -668,6 +860,7 @@ namespace nvhttp {
     // if hash not correct, probably MITM
     bool same_hash = hash.size() == sess.clienthash.size() && std::equal(hash.begin(), hash.end(), sess.clienthash.begin());
     auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
+    bool paired = false;
     if (same_hash && verify) {
       tree.put("root.paired", 1);
 
@@ -697,17 +890,16 @@ namespace nvhttp {
       named_cert_p->allow_client_commands = true;
       named_cert_p->always_use_virtual_display = false;
 
-      auto it = map_id_sess.find(client.uniqueID);
-      map_id_sess.erase(it);
-
       add_authorized_client(named_cert_p);
+      paired = true;
     } else {
       tree.put("root.paired", 0);
       BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
     }
 
-    remove_session(sess);
+    // pair() erases the session once this returns.
     tree.put("root.<xmlattr>.status_code", 200);
+    complete_pairing(sess, paired);
   }
 
   template<class T>
@@ -795,25 +987,80 @@ namespace nvhttp {
     args_t::const_iterator it;
     if (it = args.find("phrase"); it != std::end(args)) {
       if (it->second == "getservercert"sv) {
-        pair_session_t sess;
-
         auto deviceName { get_arg(args, "devicename") };
 
         if (deviceName == "roth"sv) {
           deviceName = "Legacy Moonlight Client";
         }
 
-        sess.client.uniqueID = std::move(uniqID);
-        sess.client.name = std::move(deviceName);
-        sess.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
+        const bool otp = args.find("otpauth") != std::end(args);
+        const bool pin_stdin = config::sunshine.flags[config::flag::PIN_STDIN];
+        // Only a request waiting for the operator's PIN keeps its response open.
+        const bool wait_for_pin = !otp && !pin_stdin;
+        const auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
 
-        BOOST_LOG(debug) << sess.client.cert;
-        auto ptr = map_id_sess.emplace(sess.client.uniqueID, std::move(sess)).first;
+        auto make_session = [&]() {
+          pair_session_t fresh;
+          fresh.client.uniqueID = uniqID;
+          fresh.client.name = deviceName;
+          fresh.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
+          fresh.async_insert_pin.salt = get_arg(args, "salt");
+          fresh.async_insert_pin.device_name = deviceName;
+          fresh.async_insert_pin.address = address;
+          if (wait_for_pin) {
+            fresh.async_insert_pin.response = response;
+          }
+          BOOST_LOG(debug) << fresh.client.cert;
+          return fresh;
+        };
 
-        ptr->second.async_insert_pin.salt = std::move(get_arg(args, "salt"));
+        std::string pairing_id;
+        auto inserted = insert_pair_session(make_session(), pairing_id);
+        if (inserted == pair_session_insert_e::ALREADY_EXISTS && evict_replaced_pair_session(uniqID, address)) {
+          inserted = insert_pair_session(make_session(), pairing_id);
+        }
+        if (inserted == pair_session_insert_e::ALREADY_EXISTS) {
+          tree.put("root.paired", 0);
+          tree.put("root.<xmlattr>.status_code", 409);
+          tree.put("root.<xmlattr>.status_message", "A pairing session with this uniqueid already exists");
+          return;
+        }
+        if (inserted == pair_session_insert_e::FULL) {
+          tree.put("root.paired", 0);
+          tree.put("root.<xmlattr>.status_code", 503);
+          tree.put("root.<xmlattr>.status_message", "Too many pending pairing sessions");
+          return;
+        }
 
-        auto it = args.find("otpauth");
-        if (it != std::end(args)) {
+        if (wait_for_pin) {
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+          system_tray::update_tray_require_pin();
+#endif
+          events::note("pair-request", deviceName + " wants to pair (" + address + ")");
+          fg.disable();
+          return;
+        }
+
+        std::string stdin_pin;
+        if (!otp) {
+          std::cout << "Please insert pin: "sv;
+          std::getline(std::cin, stdin_pin);
+        }
+
+        std::scoped_lock lock {map_id_sess_mutex};
+        expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
+        const auto sess_it = map_id_sess.find(uniqID);
+        if (sess_it == map_id_sess.end() || sess_it->second.async_insert_pin.id != pairing_id) {
+          tree.put("root.paired", 0);
+          tree.put("root.<xmlattr>.status_code", 408);
+          tree.put("root.<xmlattr>.status_message", "Pairing session expired");
+          return;
+        }
+        auto &sess = sess_it->second;
+
+        if (otp) {
+          const auto &otpauth = args.find("otpauth")->second;
+          bool matched = false;
           if (one_time_pin.empty() || (std::chrono::steady_clock::now() - otp_creation_time > OTP_EXPIRE_DURATION)) {
             one_time_pin.clear();
             otp_passphrase.clear();
@@ -821,44 +1068,34 @@ namespace nvhttp {
             tree.put("root.<xmlattr>.status_code", 503);
             tree.put("root.<xmlattr>.status_message", "OTP auth not available.");
           } else {
-            auto hash = util::hex(crypto::hash(one_time_pin + ptr->second.async_insert_pin.salt + otp_passphrase), true);
+            auto hash = util::hex(crypto::hash(one_time_pin + sess.async_insert_pin.salt + otp_passphrase), true);
 
-            if (hash.to_string_view() == it->second) {
-
+            if (hash.to_string_view() == otpauth) {
               if (!otp_device_name.empty()) {
-                ptr->second.client.name = std::move(otp_device_name);
+                sess.client.name = std::move(otp_device_name);
               }
 
-              getservercert(ptr->second, tree, one_time_pin);
+              getservercert(sess, tree, one_time_pin);
+              matched = true;
 
               one_time_pin.clear();
               otp_passphrase.clear();
               otp_device_name.clear();
-              return;
             }
           }
 
-          // Always return positive, attackers will fail in the next steps.
-          getservercert(ptr->second, tree, crypto::rand(16));
-          return;
-        }
-
-        if (config::sunshine.flags[config::flag::PIN_STDIN]) {
-          std::string pin;
-
-          std::cout << "Please insert pin: "sv;
-          std::getline(std::cin, pin);
-
-          getservercert(ptr->second, tree, pin);
+          if (!matched) {
+            // Always return positive, attackers will fail in the next steps.
+            getservercert(sess, tree, crypto::rand(16));
+          }
         } else {
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_require_pin();
-#endif
-          ptr->second.async_insert_pin.response = std::move(response);
-
-          fg.disable();
-          return;
+          getservercert(sess, tree, stdin_pin);
         }
+
+        if (sess.failed) {
+          map_id_sess.erase(sess_it);
+        }
+        return;
       } else if (it->second == "pairchallenge"sv) {
         tree.put("root.paired", 1);
         tree.put("root.<xmlattr>.status_code", 200);
@@ -866,6 +1103,8 @@ namespace nvhttp {
       }
     }
 
+    std::scoped_lock lock {map_id_sess_mutex};
+    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
     auto sess_it = map_id_sess.find(uniqID);
     if (sess_it == std::end(map_id_sess)) {
       tree.put("root.<xmlattr>.status_code", 400);
@@ -874,6 +1113,7 @@ namespace nvhttp {
       return;
     }
 
+    bool pairing_complete = false;
     if (it = args.find("clientchallenge"); it != std::end(args)) {
       auto challenge = util::from_hex_vec(it->second, true);
       clientchallenge(sess_it->second, tree, challenge);
@@ -883,61 +1123,71 @@ namespace nvhttp {
     } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
       auto pairingsecret = util::from_hex_vec(it->second, true);
       clientpairingsecret(sess_it->second, tree, pairingsecret);
+      pairing_complete = true;
     } else {
-      tree.put("root.<xmlattr>.status_code", 404);
-      tree.put("root.<xmlattr>.status_message", "Invalid pairing request");
+      fail_pair(sess_it->second, tree, "Invalid pairing request");
+    }
+
+    if (pairing_complete || sess_it->second.failed) {
+      map_id_sess.erase(sess_it);
     }
   }
 
-  bool pin(std::string pin, std::string name) {
-    pt::ptree tree;
-    if (map_id_sess.empty()) {
+  bool pin(const std::string_view pairing_id, const std::string &pin, std::string name) {
+    if (!is_valid_pairing_id(pairing_id) || !is_valid_pairing_pin(pin) || (!name.empty() && !is_valid_pairing_name(name))) {
       return false;
     }
 
-    // ensure pin is 4 digits
-    if (pin.size() != 4) {
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put(
-        "root.<xmlattr>.status_message",
-        std::format("Pin must be 4 digits, {} provided", pin.size())
-      );
-      return false;
+    std::shared_ptr<pairing_completion_t> completion;
+    auto completion_deadline = std::chrono::steady_clock::time_point::min();
+    {
+      std::scoped_lock lock {map_id_sess_mutex};
+      const auto now = std::chrono::steady_clock::now();
+      expire_pair_sessions_unlocked(now);
+      const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
+        return entry.second.last_phase == PAIR_PHASE::NONE && entry.second.async_insert_pin.id == pairing_id;
+      });
+      if (sess_it == map_id_sess.end()) {
+        return false;
+      }
+
+      auto &sess = sess_it->second;
+      pt::ptree tree;
+      getservercert(sess, tree, pin);
+      if (!sess.failed && !name.empty()) {
+        sess.client.name = std::move(name);
+      }
+
+      if (!write_pairing_response(sess, tree) || sess.failed) {
+        complete_pairing(sess, false);
+        map_id_sess.erase(sess_it);
+        return false;
+      }
+
+      completion = sess.completion;
+      completion_deadline = std::min(sess.async_insert_pin.expires_at, now + std::max<std::chrono::steady_clock::duration>(config::stream.ping_timeout, 10s));
     }
 
-    // ensure all pin characters are numeric
-    if (!std::all_of(pin.begin(), pin.end(), ::isdigit)) {
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Pin must be numeric");
-      return false;
+    // Wait for the device to finish the handshake (Sunshine ffd12121), so the web UI can say
+    // whether pairing worked instead of only that the PIN was sent.
+    {
+      std::unique_lock lock {completion->mutex};
+      if (completion->condition.wait_until(lock, completion_deadline, [&completion]() {
+            return completion->result.has_value();
+          })) {
+        return *completion->result;
+      }
     }
 
-    auto &sess = std::begin(map_id_sess)->second;
-    getservercert(sess, tree, pin);
-
-    if (!name.empty()) {
-      sess.client.name = name;
+    std::scoped_lock lock {map_id_sess_mutex};
+    if (const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
+          return entry.second.async_insert_pin.id == pairing_id && entry.second.completion == completion;
+        });
+        sess_it != map_id_sess.end()) {
+      complete_pairing(sess_it->second, false);
+      map_id_sess.erase(sess_it);
     }
-
-    // response to the request for pin
-    std::ostringstream data;
-    pt::write_xml(data, tree);
-
-    auto &async_response = sess.async_insert_pin.response;
-    if (async_response.has_left() && async_response.left()) {
-      async_response.left()->write(data.str());
-    } else if (async_response.has_right() && async_response.right()) {
-      async_response.right()->write(data.str());
-    } else {
-      return false;
-    }
-
-    // reset async_response
-    async_response = std::decay_t<decltype(async_response.left())>();
-    // response to the current request
-    return true;
+    return false;
   }
 
   template<class T>
@@ -1913,7 +2163,13 @@ namespace nvhttp {
     https_last_beat = 0;
     http_last_beat = 0;
 
-    map_id_sess.clear();
+    {
+      std::scoped_lock lock {map_id_sess_mutex};
+      for (auto &[_, sess] : map_id_sess) {
+        complete_pairing(sess, false);
+      }
+      map_id_sess.clear();
+    }
 
     https_server.stop();
     http_server.stop();

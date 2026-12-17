@@ -42,7 +42,9 @@ namespace {
 Usage: apollo [--config FILE] [--json] <command> [args]
 
   status                          What's running, who's connected, login mode
-  pair <PIN> [name]               Accept the 4-digit PIN Moonlight is showing
+  pair                            List devices waiting to pair
+  pair <PIN> [name] [--from ADDR] Accept the 4-digit PIN Moonlight is showing
+  pair --deny <ADDR>              Turn down a device waiting to pair
   otp <passphrase> [name]         Make a one-time PIN for Artemis/Apollo-aware clients
   clients                         Paired devices and what each may do
   clients set <device> <perm...>  Replace a device's permissions
@@ -206,9 +208,12 @@ Usage: apollo [--config FILE] [--json] <command> [args]
       struct curl_slist *headers = nullptr;
       std::string auth = "Authorization: Bearer " + token_;
       headers = curl_slist_append(headers, auth.c_str());
-      if (method == "POST") {
+      if (method == "POST" || method == "DELETE") {
         headers = curl_slist_append(headers, "Content-Type: application/json");
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        if (method == "DELETE") {
+          curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
+        }
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long) payload.size());
       }
@@ -233,8 +238,8 @@ Usage: apollo [--config FILE] [--json] <command> [args]
       return r;
     }
 
-    json call(const std::string &method, const std::string &path, const std::optional<json> &body = std::nullopt) const {
-      auto r = request(method, path, body);
+    json call(const std::string &method, const std::string &path, const std::optional<json> &body = std::nullopt, long timeout_s = 15) const {
+      auto r = request(method, path, body, timeout_s);
       if (!r.error.empty()) {
         die("can't reach Apollo at " + base_ + " (" + r.error + "). Is it running? Try `apollo doctor`.");
       }
@@ -256,8 +261,12 @@ Usage: apollo [--config FILE] [--json] <command> [args]
       return call("GET", path);
     }
 
-    json post(const std::string &path, const json &body = json::object()) const {
-      return call("POST", path, body);
+    json post(const std::string &path, const json &body = json::object(), long timeout_s = 15) const {
+      return call("POST", path, body, timeout_s);
+    }
+
+    json del(const std::string &path, const json &body = json::object()) const {
+      return call("DELETE", path, body);
     }
 
   private:
@@ -501,10 +510,61 @@ Usage: apollo [--config FILE] [--json] <command> [args]
     return 0;
   }
 
-  int cmd_pair(const api_t &api, const std::vector<std::string> &args) {
-    if (args.empty()) {
-      die("usage: apollo pair <PIN> [name]");
+  int cmd_pair(const api_t &api, const std::vector<std::string> &raw_args) {
+    // apollo pair                         list the devices waiting to pair
+    // apollo pair <PIN> [name] [--from <address>]
+    // apollo pair --deny <address>
+    std::vector<std::string> args;
+    std::string from, deny;
+    for (size_t i = 0; i < raw_args.size(); ++i) {
+      if ((raw_args[i] == "--from" || raw_args[i] == "--deny") && i + 1 < raw_args.size()) {
+        (raw_args[i] == "--from" ? from : deny) = raw_args[++i];
+      } else {
+        args.push_back(raw_args[i]);
+      }
     }
+
+    auto waiting = api.get("/api/pin").value("pairings", json::array());
+    auto describe = [](const json &p) {
+      return p.value("name", "?") + " at " + p.value("address", "?");
+    };
+    auto matching = [&](const std::string &who) {
+      json out = json::array();
+      for (auto &p : waiting) {
+        if (p.value("address", "") == who || p.value("name", "") == who) {
+          out.push_back(p);
+        }
+      }
+      return out;
+    };
+
+    if (!deny.empty()) {
+      auto m = matching(deny);
+      if (m.size() != 1) {
+        die(m.empty() ? "no device at " + deny + " is waiting to pair" : "more than one waiting device matches " + deny + "; use its address");
+      }
+      api.del("/api/pin", {{"pairing_id", m[0]["id"]}});
+      std::cout << "Turned down " << describe(m[0]) << ".\n";
+      return 0;
+    }
+
+    if (args.empty()) {
+      if (g_json) {
+        print_json(waiting);
+        return 0;
+      }
+      if (waiting.empty()) {
+        std::cout << "No device is waiting to pair. Add this PC in Moonlight; it then shows a PIN.\n";
+        return 0;
+      }
+      std::cout << "Waiting to pair:\n";
+      for (auto &p : waiting) {
+        std::cout << "  " << describe(p) << '\n';
+      }
+      std::cout << "Accept with `apollo pair <PIN>` (add `--from <address>` if more than one is waiting).\n";
+      return 0;
+    }
+
     const auto &pin = args[0];
     if (pin.size() != 4 || !std::all_of(pin.begin(), pin.end(), ::isdigit)) {
       die("the PIN is the 4 digits Moonlight shows");
@@ -513,11 +573,34 @@ Usage: apollo [--config FILE] [--json] <command> [args]
     for (size_t i = 1; i < args.size(); ++i) {
       name += (i > 1 ? " " : "") + args[i];
     }
-    auto r = api.post("/api/pin", {{"pin", pin}, {"name", name}});
-    if (!r.value("status", false)) {
-      die("no device is waiting with that PIN. Start pairing in Moonlight, then run this while the PIN is on screen.");
+
+    // The PIN goes to one request the operator can see (GHSA-36ff-frg7-492f), never to whichever
+    // happens to be waiting: with several, ask which.
+    json target;
+    if (!from.empty()) {
+      auto m = matching(from);
+      if (m.size() != 1) {
+        die(m.empty() ? "no device at " + from + " is waiting to pair" : "more than one waiting device matches " + from + "; use its address");
+      }
+      target = m[0];
+    } else if (waiting.size() == 1) {
+      target = waiting[0];
+    } else if (waiting.empty()) {
+      die("no device is waiting to pair. Add this PC in Moonlight, then run this while the PIN is on screen.");
+    } else {
+      std::string list;
+      for (auto &p : waiting) {
+        list += "\n  " + describe(p);
+      }
+      die("more than one device is waiting to pair:" + list + "\nPick one with --from <address>.");
     }
-    std::cout << "Paired" << (name.empty() ? "" : " " + name) << ". Check what it may do with `apollo clients`.\n";
+
+    std::cout << "Pairing " << describe(target) << "...\n";
+    auto r = api.post("/api/pin", {{"pairing_id", target["id"]}, {"pin", pin}, {"name", name}}, 60);
+    if (!r.value("status", false)) {
+      die("pairing didn't finish. Check the PIN on the device's screen and try again.");
+    }
+    std::cout << "Paired " << (name.empty() ? target.value("name", "") : name) << ". Check what it may do with `apollo clients`.\n";
     return 0;
   }
 
