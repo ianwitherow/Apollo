@@ -70,8 +70,17 @@ namespace crypto {
       auto err = X509_verify_cert(_cert_ctx.get());
 
       if (err == 1) {
-        named_cert_out = named_cert_p;
-        return nullptr;
+        // Ported from LizardByte/Sunshine 4d768847 (GHSA-6jvv-jqr7-m6m3): chaining to a paired
+        // certificate isn't enough, since a device keeping its private key could then mint new
+        // certificates under its identity. Only the exact certificate that was paired is accepted.
+        auto stored = x509(named_cert_p->cert);
+        if (stored && X509_cmp(stored.get(), cert) == 0) {
+          named_cert_out = named_cert_p;
+          return nullptr;
+        }
+
+        err_code = X509_V_ERR_CERT_REJECTED;
+        continue;
       }
 
       err_code = X509_STORE_CTX_get_error(_cert_ctx.get());
@@ -81,7 +90,7 @@ namespace crypto {
       }
     }
 
-    return X509_verify_cert_error_string(err_code);
+    return err_code == 0 ? "Client certificate identity is not paired" : X509_verify_cert_error_string(err_code);
   }
 
   namespace cipher {

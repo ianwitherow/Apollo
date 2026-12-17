@@ -7,12 +7,14 @@
 // Needs Node 22 and OpenSSL (OPENSSL below, or set OPENSSL in the environment).
 import crypto from 'node:crypto'
 import http from 'node:http'
+import https from 'node:https'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const HTTP_PORT = 48289
+const HTTPS_PORT = HTTP_PORT - 5
 const WEB = 'https://127.0.0.1:48290'
 const OPENSSL = process.env.OPENSSL || 'D:/msys64/ucrt64/bin/openssl.exe'
 const dir = path.dirname(fileURLToPath(import.meta.url))
@@ -123,6 +125,27 @@ check(bPost.code === 200 && bPost.json.status === true, `POST /api/pin reported 
 list = await waiting()
 check(list.length === 1 && list[0].name === 'Legacy Moonlight Client', 'A is still waiting, untouched')
 check((await clientNames()).includes('Pairtest B'), 'B is in the paired list under the name given')
+
+// 1b. GHSA-6jvv: only the exact paired certificate is accepted. A certificate signed with B's key
+// (which a paired device could mint for itself) must not pass as B.
+function httpsGet(key, cert, p) {
+  return new Promise((resolve) => {
+    const req = https.get({ host: '127.0.0.1', port: HTTPS_PORT, path: p, key, cert, rejectUnauthorized: false, agent: false, timeout: 10000 }, (res) => {
+      let body = ''
+      res.on('data', (d) => (body += d))
+      res.on('end', () => resolve({ code: res.statusCode, body }))
+    })
+    req.on('error', (e) => resolve({ error: e.code || e.message }))
+  })
+}
+const bKey = path.join(dir, 'b.key'), bCrt = path.join(dir, 'b.crt')
+const dKey = path.join(dir, 'derived.key'), dCsr = path.join(dir, 'derived.csr'), dCrt = path.join(dir, 'derived.crt')
+execFileSync(OPENSSL, ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', dKey, '-out', dCsr, '-subj', '/CN=pairtest-b'], { stdio: 'ignore' })
+execFileSync(OPENSSL, ['x509', '-req', '-in', dCsr, '-CA', bCrt, '-CAkey', bKey, '-CAcreateserial', '-out', dCrt, '-days', '30', '-sha256'], { stdio: 'ignore' })
+const real = await httpsGet(B.key, B.pem, '/applist?uniqueid=UNIQ-B')
+check(real.code === 200 && /<App>/.test(real.body), `B's own certificate is accepted on the encrypted port (${real.code ?? real.error})`)
+const derived = await httpsGet(fs.readFileSync(dKey, 'utf8'), fs.readFileSync(dCrt, 'utf8'), '/applist?uniqueid=UNIQ-B')
+check(!(derived.code === 200 && /<App>/.test(derived.body)), `a certificate signed by B's key is refused (${derived.code ? 'HTTP ' + derived.code : derived.error})`)
 
 // 2. Wrong PIN: A's device shows 1111, the operator types 2222.
 const aReq = list[0]
