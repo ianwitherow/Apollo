@@ -21,6 +21,7 @@ extern boost::log::sources::severity_logger<int> tests;
 #endif
 
 #include "config.h"
+#include "log_rotation.h"
 #include "stat_trackers.h"
 
 /**

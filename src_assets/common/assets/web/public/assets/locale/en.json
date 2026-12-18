@@ -340,7 +340,7 @@
     "min_log_level_6": "None",
     "min_log_level_desc": "The minimum log level printed to standard out",
     "log_path": "Logfile Path",
-    "log_path_desc": "The file where the current logs of Apollo are stored.",
+    "log_path_desc": "The file where the current log is stored. The last five are kept next to it, with .1 (newest) through .5 added to the name.",
     "max_bitrate": "Maximum Bitrate",
     "max_bitrate_desc": "The maximum bitrate (in Kbps) that Apollo will encode the stream at. If set to 0, it will always use the bitrate requested by the client.",
     "minimum_fps_target": "Minimum FPS Target",

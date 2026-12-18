@@ -154,19 +154,12 @@ namespace logging {
       deinit();
     }
 
-    // Check if the log file exists and handle backup
-    std::string backup_log_file = log_file + ".backup";
-    if (std::filesystem::exists(log_file)) {
-      try {
-        // If the backup file exists, remove it
-        if (std::filesystem::exists(backup_log_file)) {
-          std::filesystem::remove(backup_log_file);
-        }
-        // Rename the current log file to the backup name
-        std::filesystem::rename(log_file, backup_log_file);
-      } catch (std::exception& e) {
-        std::cout << "Failed to rotate log file: " << e.what() << std::endl;
-      }
+    // Builds before the rotation kept one old log as .backup: keep it as the newest previous log.
+    if (std::error_code ec; std::filesystem::exists(log_file + ".backup", ec) && !std::filesystem::exists(log_file + ".1", ec)) {
+      std::filesystem::rename(log_file + ".backup", log_file + ".1", ec);
+    }
+    if (const auto ec = rotate_log_file(log_file)) {
+      std::cout << "Failed to rotate log file: " << ec.message() << std::endl;
     }
 
 #ifndef __ANDROID__

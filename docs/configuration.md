@@ -1759,7 +1759,8 @@ editing the `conf` file in a text editor. Use the examples as reference.
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The path where the Sunshine log is stored.
+            The path where the current log is stored. Each time Apollo starts, the previous log is kept:
+            up to five of them, with <code>.1</code> (newest) through <code>.5</code> added to this path.
         </td>
     </tr>
     <tr>
