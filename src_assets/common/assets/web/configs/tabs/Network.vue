@@ -120,8 +120,8 @@ const effectivePort = computed(() => +config.value?.port ?? defaultMoonlightPort
     <div class="mb-3">
       <label for="new_client_perm" class="form-label">{{ $t('config.new_client_perm') }}</label>
       <select id="new_client_perm" class="form-select" v-model="config.new_client_perm">
-        <option value="play">{{ $t('config.new_client_perm_play') }}</option>
         <option value="full">{{ $t('config.new_client_perm_full') }}</option>
+        <option value="play">{{ $t('config.new_client_perm_play') }}</option>
         <option value="view">{{ $t('config.new_client_perm_view') }}</option>
       </select>
       <div class="form-text">{{ $t('config.new_client_perm_desc') }}</div>

@@ -900,7 +900,7 @@ namespace nvhttp {
       named_cert_p->cert = std::move(client.cert);
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
       // The first device paired with the server gets full permission; later ones get the
-      // `new_client_perm` preset (play by default: launch and all inputs).
+      // `new_client_perm` preset (full by default).
       if (client_root.named_devices.empty()) {
         named_cert_p->perm = PERM::_all;
       } else {

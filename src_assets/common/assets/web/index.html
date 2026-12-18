@@ -84,7 +84,7 @@
         <!-- Pair -->
         <section class="a-card" aria-labelledby="pair-h">
           <h2 id="pair-h" class="a-h2">Pair a device</h2>
-          <pair-box :perm-label="presetLabel(s?.new_client_perm || 'play')" @paired="loadClients"></pair-box>
+          <pair-box :perm-label="presetLabel(s?.new_client_perm || 'full')" @paired="loadClients"></pair-box>
           <div class="a-faint" v-if="s">
             New devices can: <strong style="color: var(--text); font-weight: 600">{{ presetLabel(s.new_client_perm) }}</strong>
             ({{ presetSummary(s.new_client_perm) }}) · <a href="./config#network">change</a>
