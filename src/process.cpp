@@ -690,6 +690,15 @@ namespace proc {
     return 0;
   }
 
+  bool proc_t::app_alive() {
+    if (_app_id <= 0) {
+      return false;
+    }
+    return placebo ||
+           (_app.wait_all && _process_group && platf::process_group_running((std::uintptr_t) _process_group.native_handle())) ||
+           _process.running();
+  }
+
   void proc_t::resume() {
     BOOST_LOG(info) << "Session resuming for app [" << _app_name << "].";
 

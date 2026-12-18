@@ -163,7 +163,7 @@
         const silence = s.pairing_servers_silence
         if (silence < 0) out.push({ level: 'wait', text: 'Pairing and launch servers are starting' })
         else if (silence <= 15) out.push({ level: 'ok', text: 'Moonlight can reach this PC (pairing and launch servers answer)' })
-        else out.push({ level: 'bad', text: `The pairing and launch servers haven't answered for ${silence} s. Apollo restarts itself at 120 s.` })
+        else out.push({ level: 'bad', text: `The pairing and launch servers haven't answered for ${silence} s. After 2 minutes Apollo restarts itself, but never while something is streaming or an app is running: use Restart Apollo when you're done.` })
 
         const c = s.console
         if (c) {

@@ -130,6 +130,14 @@ namespace proc {
      */
     int running();
 
+    /**
+     * @brief Whether a launched app is still alive, without running()'s side effects.
+     * running() also cleans up after an app that has exited, which must not happen on a thread
+     * that only wants to look, such as the nvhttp watchdog. False while an app is still being
+     * prepared, so a launch stuck in a prep command doesn't count as a running app.
+     */
+    bool app_alive();
+
     ~proc_t();
 
     const std::vector<ctx_t> &get_apps() const;

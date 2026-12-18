@@ -2131,6 +2131,21 @@ namespace nvhttp {
     handler_tracker_t https_tracker, http_tracker;
     track_handlers(https_server, https_tracker);
     track_handlers(http_server, http_tracker);
+    // The certificate check and its failure reply also run on the HTTPS thread: track them too,
+    // so a hang there is named in the log instead of showing as "outside a request".
+    https_server.verify = [&https_tracker, inner = https_server.verify](req_https_t req, SSL *ssl) {
+      {
+        std::lock_guard lock(https_tracker.mutex);
+        https_tracker.busy = true;
+        https_tracker.path = "(certificate check from " + net::addr_to_normalized_string(req->remote_endpoint().address()) + ")";
+        https_tracker.since = std::chrono::steady_clock::now();
+      }
+      auto done = util::fail_guard([&https_tracker]() {
+        std::lock_guard lock(https_tracker.mutex);
+        https_tracker.busy = false;
+      });
+      return inner(req, ssl);
+    };
 
     // Each server creates and runs its own io_context in start() (Simple-Web-Server only runs one
     // it made itself). Once running, it hands it to the watchdog from its own thread.
@@ -2146,6 +2161,7 @@ namespace nvhttp {
       constexpr auto stuck_limit = 120s;
       auto https_beat = std::make_shared<std::atomic<clock::rep>>(clock::now().time_since_epoch().count());
       auto http_beat = std::make_shared<std::atomic<clock::rep>>(clock::now().time_since_epoch().count());
+      bool waiting_for_idle = false;
 
       while (!stop_watchdog) {
         auto waited_from = clock::now();
@@ -2189,8 +2205,26 @@ namespace nvhttp {
               what = "in " + tracker.path + " for " + std::to_string(secs) + "s";
             }
           }
-          BOOST_LOG(error) << "The " << name << " server has been stuck " << what
-                           << "; Moonlight can't pair, list or launch until it recovers. Restarting Apollo.";
+          auto silent_s = std::chrono::duration_cast<std::chrono::seconds>(silent).count();
+
+          // Restarting ends the stream and closes the app, which is far worse than Moonlight
+          // being unable to pair or list for a while. Wait until nobody is streaming and no app
+          // is running; say so once.
+          const int streams = rtsp_stream::session_count();
+          const bool app_running = proc::proc.app_alive();
+          if (streams > 0 || app_running) {
+            if (!waiting_for_idle) {
+              waiting_for_idle = true;
+              BOOST_LOG(warning) << "The " << name << " server has been stuck " << what << " (" << silent_s << "s)"
+                                 << "; not restarting while " << (streams > 0 ? "a stream is running" : "an app is running")
+                                 << ". Apollo restarts once nothing is streaming or running.";
+              events::note("problem", std::string("Moonlight can't pair, list or launch right now (") + name + " server stuck). Apollo restarts itself once nothing is running.");
+            }
+            return false;
+          }
+
+          BOOST_LOG(error) << "The " << name << " server has been stuck " << what << " (" << silent_s << "s)"
+                           << "; Moonlight can't pair, list or launch until it recovers. Nothing is streaming or running, so restarting Apollo.";
           return true;
         };
         if (check("HTTPS", https_beat, https_tracker) || check("HTTP", http_beat, http_tracker)) {
