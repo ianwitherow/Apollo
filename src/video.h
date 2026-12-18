@@ -48,6 +48,8 @@ namespace video {
 
     int encodingFramerate; // Requested display framerate
     bool input_only;
+
+    int framerateX100;  // Exact fractional rate the client asked for, e.g. 59.94 = 5994. 0 = use framerate
   };
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type);
@@ -364,4 +366,36 @@ namespace video {
    * @warning This is only safe to call when there is no client actively streaming.
    */
   int probe_encoders();
+
+  /**
+   * @brief Decide whether a client's clientRefreshRateX100 should drive the stream.
+   * Some clients send their display's refresh rate here even when it isn't the rate they want
+   * streamed (Moonlight Android), so it must be within 1% of `framerate`. Whole rates return 0 too:
+   * `framerate` already says the same, and capture can then still match a 59.94 Hz host display.
+   * @return The rate times 100, or 0 to use `framerate`.
+   */
+  constexpr int usable_framerateX100(const int framerateX100, const int framerate) {
+    if (framerateX100 <= 0 || framerate <= 0 || framerateX100 % 100 == 0) {
+      return 0;
+    }
+    const auto wanted = (std::int64_t) framerate * 100;
+    const auto difference = framerateX100 > wanted ? framerateX100 - wanted : wanted - framerateX100;
+    return difference * 100 <= wanted ? framerateX100 : 0;
+  }
+
+  /**
+   * @brief Convert a rate times 100 to an exact fraction.
+   * NTSC rates are hardcoded because their true denominator is 1001: av_d2q() would reduce 29.97 to
+   * 2997/100, which is slightly wrong. 23.97 and 23.98 both mean 23.976 film.
+   */
+  inline AVRational framerateX100_to_rational(const int framerateX100) {
+    if (framerateX100 % 2997 == 0) {
+      // Multiples of 29.97, e.g. 59.94 and 119.88
+      return AVRational {(framerateX100 / 2997) * 30000, 1001};
+    }
+    if (framerateX100 == 2397 || framerateX100 == 2398) {
+      return AVRational {24000, 1001};
+    }
+    return av_d2q(framerateX100 / 100.0, 1 << 26);
+  }
 }  // namespace video

@@ -1569,6 +1569,10 @@ namespace video {
       ctx->height = config.height;
       ctx->time_base = AVRational {1, config.framerate};
       ctx->framerate = AVRational {config.framerate, 1};
+      if (config.framerateX100 > 0) {
+        ctx->framerate = framerateX100_to_rational(config.framerateX100);
+        ctx->time_base = AVRational {ctx->framerate.den, ctx->framerate.num};
+      }
 
       switch (config.videoFormat) {
         case 0:

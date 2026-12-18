@@ -1001,6 +1001,7 @@ namespace rtsp_stream {
     args.try_emplace("x-ss-general.encryptionEnabled"sv, "0"sv);
     args.try_emplace("x-ss-video[0].chromaSamplingType"sv, "0"sv);
     args.try_emplace("x-ss-video[0].intraRefresh"sv, "0"sv);
+    args.try_emplace("x-nv-video[0].clientRefreshRateX100"sv, "0"sv);
 
     stream::config_t config;
 
@@ -1053,6 +1054,15 @@ namespace rtsp_stream {
       // 4000fps is when Warp2 Mode is enabled on the client, requested framerate can be actual * 4
       if (config.monitor.framerate > 4000) {
         config.monitor.framerate = std::round((float)config.monitor.framerate / 1000);
+      }
+
+      config.monitor.framerateX100 = video::usable_framerateX100(
+        (int) util::from_view(args.at("x-nv-video[0].clientRefreshRateX100"sv)),
+        config.monitor.framerate
+      );
+      // Pace the encoder at the same exact rate, unless it runs at another one (warp mode)
+      if (config.monitor.framerateX100 > 0 && std::abs(config.monitor.encodingFramerate - config.monitor.framerateX100 * 10) * 100 <= config.monitor.encodingFramerate) {
+        config.monitor.encodingFramerate = config.monitor.framerateX100 * 10;
       }
 
       config.monitor.input_only = session.input_only;
