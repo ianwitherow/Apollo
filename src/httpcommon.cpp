@@ -58,6 +58,29 @@ namespace http {
     return (fs::path(config::sunshine.config_file).parent_path() / "api_token").string();
   }
 
+  void restrict_secret_file([[maybe_unused]] const std::string &path) {
+#ifdef _WIN32
+    // The rest of the config folder is readable by every local account. Keep secrets to SYSTEM,
+    // Administrators and people signed in at this PC (not services, network logons or app sandboxes).
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;IU)", SDDL_REVISION_1, &sd, nullptr)) {
+      BOOL present = FALSE, defaulted = FALSE;
+      PACL dacl = nullptr;
+      if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)) {
+        auto wpath = fs::path(path).wstring();
+        auto err = SetNamedSecurityInfoW(wpath.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
+        if (err != ERROR_SUCCESS) {
+          BOOST_LOG(debug) << "Couldn't restrict access to "sv << path << ": "sv << err;
+        }
+      }
+      LocalFree(sd);
+    }
+#else
+    std::error_code ec;
+    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+#endif
+  }
+
   /**
    * @brief Load the local API token, creating it if missing or too short.
    */
@@ -76,23 +99,7 @@ namespace http {
         BOOST_LOG(info) << "Created the local API token: "sv << path;
       }
     }
-#ifdef _WIN32
-    // The rest of the config folder is readable by every local account. Keep the token to SYSTEM,
-    // Administrators and people signed in at this PC (not services, network logons or app sandboxes).
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;IU)", SDDL_REVISION_1, &sd, nullptr)) {
-      BOOL present = FALSE, defaulted = FALSE;
-      PACL dacl = nullptr;
-      if (GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)) {
-        auto wpath = fs::path(path).wstring();
-        auto err = SetNamedSecurityInfoW(wpath.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
-        if (err != ERROR_SUCCESS) {
-          BOOST_LOG(debug) << "Couldn't restrict access to the API token: "sv << err;
-        }
-      }
-      LocalFree(sd);
-    }
-#endif
+    restrict_secret_file(path);
     api_token = std::move(token);
   }
 

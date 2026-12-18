@@ -40,4 +40,9 @@ namespace http {
   extern std::string api_token;
   std::string api_token_path();
 
+  /**
+   * @brief Keep a file holding a secret to SYSTEM, Administrators and people signed in at this PC.
+   */
+  void restrict_secret_file(const std::string &path);
+
 }  // namespace http

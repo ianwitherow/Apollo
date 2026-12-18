@@ -41,6 +41,7 @@
 #include "rtsp.h"
 #include "stream.h"
 #include "utility.h"
+#include "telegram.h"
 #include "uuid.h"
 
 #ifdef _WIN32
@@ -1846,6 +1847,64 @@ namespace confighttp {
   }
 
   /**
+   * @brief Where pairing requests go on Telegram. Never includes the bot's token.
+   * @api_examples{/api/telegram| GET| null}
+   */
+  void getTelegram(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+    send_response(response, telegram::status());
+  }
+
+  /**
+   * @brief Set up or change pairing requests on Telegram. The body's `action` is one of:
+   * - `token` with `token`: check and save a bot, then wait for a chat to link
+   * - `link`: make a new link code, to move the requests to another chat
+   * - `enable` / `disable`
+   * - `test`: send a test message
+   * - `forget`: remove the bot and its token
+   * Answers like GET.
+   * @api_examples{/api/telegram| POST| {"action":"test"}}
+   */
+  void changeTelegram(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    try {
+      std::stringstream ss;
+      ss << request->content.rdbuf();
+      const auto input_tree = nlohmann::json::parse(ss.str());
+      const auto action = input_tree.value("action", "");
+      if (action == "token") {
+        telegram::set_token(input_tree.value("token", ""));
+      } else if (action == "link") {
+        telegram::begin_link();
+      } else if (action == "enable" || action == "disable") {
+        telegram::set_enabled(action == "enable");
+      } else if (action == "test") {
+        telegram::send_test();
+      } else if (action == "forget") {
+        telegram::forget();
+      } else {
+        bad_request(response, request, "action must be token, link, enable, disable, test or forget");
+        return;
+      }
+      send_response(response, telegram::status());
+    } catch (const nlohmann::json::exception &) {
+      // Its text can quote the body, token included.
+      bad_request(response, request, "The request isn't valid JSON");
+    } catch (const std::exception &e) {
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
    * @brief Start the HTTPS server.
    */
   void start() {
@@ -1879,6 +1938,8 @@ namespace confighttp {
     server.resource["^/api/pin$"]["GET"] = getPendingPairings;
     server.resource["^/api/pin$"]["DELETE"] = cancelPairing;
     server.resource["^/api/otp$"]["POST"] = getOTP;
+    server.resource["^/api/telegram$"]["GET"] = getTelegram;
+    server.resource["^/api/telegram$"]["POST"] = changeTelegram;
     server.resource["^/api/apps$"]["GET"] = getApps;
     server.resource["^/api/apps$"]["POST"] = saveApp;
     server.resource["^/api/apps/reorder$"]["POST"] = reorderApps;

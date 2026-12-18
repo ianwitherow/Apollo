@@ -19,6 +19,7 @@
 #include "nvhttp.h"
 #include "process.h"
 #include "system_tray.h"
+#include "telegram.h"
 #include "upnp.h"
 #include "uuid.h"
 #include "video.h"
@@ -426,6 +427,8 @@ int main(int argc, char *argv[]) {
   if (shutdown_event->peek()) {
     return lifetime::desired_exit_code;
   }
+
+  auto telegram_guard = telegram::start();
 
   std::thread httpThread {nvhttp::start};
   std::thread configThread {confighttp::start};

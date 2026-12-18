@@ -52,6 +52,8 @@
         <pair-box :perm-label="newPermLabel" @paired="onPaired"></pair-box>
       </section>
 
+      <telegram-card></telegram-card>
+
       <details class="a-more" :open="otpOpen" @toggle="otpOpen = $event.target.open">
         <summary>Pair with a passphrase instead (Artemis on Android)</summary>
         <div class="a-card" style="margin-top: 10px">
@@ -208,6 +210,7 @@
   import { initApp } from './init'
   import AppShell from './shell/AppShell.vue'
   import PairBox from './shell/PairBox.vue'
+  import TelegramCard from './shell/TelegramCard.vue'
   import { api, status, isLocalHost, pollStatus } from './shell/api.js'
   import { toast, toastError, ask } from './shell/ui.js'
   import { P, ALL, PRESETS, GROUPS, presetOf, summarize, has, implied, playProblem } from './shell/perms.js'
@@ -216,7 +219,7 @@
   let qr = null
 
   const app = createApp({
-    components: { AppShell, PairBox },
+    components: { AppShell, PairBox, TelegramCard },
     data() {
       return {
         PRESETS, GROUPS,
@@ -237,7 +240,7 @@
     },
     computed: {
       streamingCount() { return this.clients.filter(c => c.connected).length },
-      newPerm() { return status.data?.new_client_perm || 'play' },
+      newPerm() { return status.data?.new_client_perm || 'full' },
       newPermLabel() { return PRESETS.find(p => p.id === this.newPerm)?.label || this.newPerm },
       deepLink() {
         if (!this.otp || !this.hostAddr) return ''
