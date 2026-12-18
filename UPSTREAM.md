@@ -91,8 +91,13 @@ Where the port differs on purpose:
   library update, whose Windows text-encoding change clashes with Apollo's `utf8ToAcp` workaround,
   and Apollo reworked the tray thread.
 
+**Features taken after asking Dave** (same day)
+- `6ed0c7a8` + `8836db5d` + `7228c255`: exact fractional frame rates (59.94, 23.976) when Moonlight
+  asks. Whole rates such as 6000 are ignored, so capture can still match a 59.94 Hz host display;
+  `framerateX100` is the last field of `video::config_t`; `encodingFramerate` follows it.
+- `7df8c62e`: keep 5 rotated logs. The rotation is in `src/log_rotation.h`, shared with the service.
+
 **Waiting for Dave** (features and behaviour changes)
-- `6ed0c7a8` + `8836db5d` + `7228c255`: exact fractional frame rates (59.94, 23.976) when Moonlight asks.
 - `3a69acef`: `packetsize` option to cap video packet size (VPN / low-MTU links).
 - `0ddc73d4`: option to turn off DSCP/QoS tagging.
 - `82b22c71`: `fec_percentage = 0` turns error correction off; maximum drops to 100.
@@ -100,7 +105,6 @@ Where the port differs on purpose:
 - `fd45d2dd`: `external_audio`: capture one fixed device without switching Windows defaults.
 - `31da0d8d`: `fp16_sdr_gamma_encoded` for washed-out SDR captured as FP16.
 - `820700cb`: pick up hand edits to apps.json without a restart (Apollo's refresh ends the running app, so it needs care).
-- `7df8c62e`: keep 5 rotated logs instead of one `.backup`.
 - `a84735d1`: don't open the web UI when started from the Start-menu shortcut.
 - `fbcf2116`: continuous (silent) audio for clients that ask for it (webOS app).
 - `9874dfa5`: Undo/Cut/Copy/Paste keys from client keyboards.
