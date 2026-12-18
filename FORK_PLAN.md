@@ -61,7 +61,7 @@ with a long settings form. Proposal, to agree before building:
   CMake 4.5, OpenSSL 4 const/opaque types, and an upstream commit reading a nonexistent
   `config_t::profile`.
 - [x] 1.1 `new_client_perm` = full (default since 2026-12-17; was play) | play | view; refusals logged with the fix
-- [x] 1.1b Pairing requests on Telegram (`src/telegram.cpp`, Devices page): reply with the PIN to pair. One bot per PC; its token is in `telegram.json` next to the config, never in the repo, the config or the web API. Test: `scripts/pairing-test/telegramtest.mjs`
+- [x] 1.1b Pairing requests on Telegram (`src/telegram.cpp`, Devices page): reply with the PIN to pair. One bot per PC; its token is in `telegram.json` next to the config, never in the repo, the config or the web API. CLI: `apollo telegram` (the token comes from a hidden prompt or a pipe, never an argument). Tests: `scripts/pairing-test/telegramtest.mjs` and `telegramclitest.mjs`
 - [x] 1.2 CCD primary display; `virtual_display_primary` (default on) makes it primary for the
   stream and restores the old primary before the virtual display goes. *Needs a real stream to test.*
 - [x] 1.3 Watchdog on the pairing/launch servers: if a server's thread stops running queued work for

@@ -29,6 +29,9 @@
   #include <windows.h>
   #include <tlhelp32.h>
   #include <wtsapi32.h>
+#else
+  #include <termios.h>
+  #include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -63,6 +66,12 @@ Usage: apollo [--config FILE] [--json] <command> [args]
   auth [password|lan]             Show or set the web UI login: lan = no password
                                   from this PC or your network (the internet still
                                   needs one)
+  telegram                        Pairing requests on Telegram: which bot, which chat
+  telegram token                  Set the bot's token: asks for it, or reads it from a pipe
+  telegram link                   Link your Telegram chat, or change to another one
+  telegram on|off                 Switch pairing requests on Telegram on or off
+  telegram test                   Send a test message
+  telegram remove                 Forget the bot and its token
   logs [-n LINES] [-f]            Show the log; -f keeps following it
   restart                         Restart Apollo (applies config changes)
   doctor                          Check for the usual problems
@@ -813,6 +822,157 @@ Usage: apollo [--config FILE] [--json] <command> [args]
     return 0;
   }
 
+  // ---------------------------------------------------------------- telegram
+
+  bool is_terminal(bool input) {
+#ifdef _WIN32
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(input ? STD_INPUT_HANDLE : STD_OUTPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(input ? STDIN_FILENO : STDOUT_FILENO) != 0;
+#endif
+  }
+
+  /// Read one line. At a terminal, ask for it and don't show what's typed.
+  std::string read_secret(const std::string &prompt) {
+    std::string line;
+    if (!is_terminal(true)) {
+      std::getline(std::cin, line);
+      if (line.rfind("\xEF\xBB\xBF", 0) == 0) {  // some shells start a pipe with a byte order mark
+        line.erase(0, 3);
+      }
+      return trim(line);
+    }
+    std::cerr << prompt << std::flush;
+#ifdef _WIN32
+    static HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    static DWORD mode = 0;
+    GetConsoleMode(in, &mode);
+    // Ctrl+C at the prompt would otherwise leave the terminal not showing what's typed.
+    PHANDLER_ROUTINE restore = [](DWORD) -> BOOL {
+      SetConsoleMode(in, mode);
+      return FALSE;
+    };
+    SetConsoleCtrlHandler(restore, TRUE);
+    SetConsoleMode(in, mode & ~ENABLE_ECHO_INPUT);
+    std::getline(std::cin, line);
+    SetConsoleMode(in, mode);
+    SetConsoleCtrlHandler(restore, FALSE);
+#else
+    termios before {};
+    tcgetattr(STDIN_FILENO, &before);
+    termios hidden = before;
+    hidden.c_lflag &= ~ECHO;
+    hidden.c_lflag |= ECHONL;
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &hidden);
+    std::getline(std::cin, line);
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &before);
+#endif
+#ifdef _WIN32
+    std::cerr << '\n';
+#endif
+    return trim(line);
+  }
+
+  void print_telegram(const json &t) {
+    if (!t.value("configured", false)) {
+      std::cout << "Off: no bot yet. Add one: apollo telegram token\n";
+      return;
+    }
+    std::cout << "Bot:   @" << t.value("bot", "") << '\n';
+    if (t.value("linked", false)) {
+      std::cout << "Chat:  " << t.value("chat", "") << '\n'
+                << "State: " << (t.value("enabled", false) ? "on, pairing requests are sent there" : "off (apollo telegram on)") << '\n';
+    } else {
+      std::cout << "Chat:  none linked yet" << (t["link"].is_object() ? "" : " (apollo telegram link)") << '\n';
+    }
+    if (auto error = t.value("error", ""); !error.empty()) {
+      std::cout << "Problem: " << error << '\n';
+    }
+    if (t["link"].is_object()) {
+      std::cout << "\nOpen this on your phone or PC and press Start:\n  " << t["link"].value("url", "")
+                << "\nor send the bot this message:\n  " << t["link"].value("message", "") << '\n';
+    }
+  }
+
+  /// Show how to link a chat. At a terminal, also wait until it's done or the code runs out.
+  int finish_link(const api_t &api, json t) {
+    if (g_json) {
+      print_json(t);
+      return 0;
+    }
+    print_telegram(t);
+    if (!t["link"].is_object() || !is_terminal(false)) {
+      return 0;
+    }
+    std::cout << "\nWaiting for you in Telegram (Ctrl+C to stop waiting)..." << std::endl;
+    int left = 0;
+    while (t["link"].is_object()) {
+      left = t["link"].value("expires_in", 0);
+      std::this_thread::sleep_for(2s);
+      t = api.get("/api/telegram");
+    }
+    // An earlier chat stays linked when the code runs out, so `linked` alone doesn't say this worked.
+    if (!t.value("linked", false) || left <= 3) {
+      die("nobody pressed Start in time. Try again: apollo telegram link");
+    }
+    std::cout << "Linked to " << t.value("chat", "") << ". Pairing requests are " << (t.value("enabled", false) ? "on" : "off") << ".\n";
+    return 0;
+  }
+
+  int cmd_telegram(const api_t &api, const std::vector<std::string> &args) {
+    const std::string usage = "usage: apollo telegram [token|link|on|off|test|remove]";
+    const auto action = args.empty() ? ""s : args[0];
+    if (action == "token" && args.size() > 1) {
+      die("leave the token off the command line, where it would stay in your history. Run `apollo telegram token` and paste it when asked.");
+    }
+    if (args.size() > 1) {
+      die(usage);
+    }
+    // Apollo checks with Telegram before it answers, which can take a while.
+    auto post = [&](json body) {
+      return api.post("/api/telegram", body, 60);
+    };
+
+    if (action.empty() || action == "status") {
+      auto t = api.get("/api/telegram");
+      if (g_json) {
+        print_json(t);
+      } else {
+        print_telegram(t);
+      }
+      return 0;
+    }
+    if (action == "token") {
+      auto token = read_secret("Paste the bot's token (it won't show), then press Enter: ");
+      if (token.empty()) {
+        die("no token given");
+      }
+      return finish_link(api, post({{"action", "token"}, {"token", token}}));
+    }
+    if (action == "link") {
+      return finish_link(api, post({{"action", "link"}}));
+    }
+
+    const std::map<std::string, std::pair<const char *, const char *>> simple {
+      {"on", {"enable", "Pairing requests on Telegram are on."}},
+      {"off", {"disable", "Pairing requests on Telegram are off."}},
+      {"test", {"test", "Sent. Check Telegram."}},
+      {"remove", {"forget", "Removed the bot and its token."}},
+    };
+    auto it = simple.find(action);
+    if (it == simple.end()) {
+      die(usage);
+    }
+    auto t = post({{"action", it->second.first}});
+    if (g_json) {
+      print_json(t);
+    } else {
+      std::cout << it->second.second << '\n';
+    }
+    return 0;
+  }
+
   std::string fetch_logs(const api_t &api) {
     auto r = api.request("GET", "/api/logs");
     if (!r.error.empty()) {
@@ -1264,6 +1424,9 @@ int main(int argc, char **argv) {
   }
   if (command == "auth") {
     return cmd_auth(*api, rest);
+  }
+  if (command == "telegram") {
+    return cmd_telegram(*api, rest);
   }
   if (command == "logs" || command == "log") {
     return cmd_logs(*api, rest);
